@@ -11,12 +11,13 @@
   },
   "bb": {
     "name": "Project Setup",
-    "description": "A BB plugin with an example todo list.",
+    "description": "Make a project that works on one machine work on another. An agent does the setup and asks only when it needs a person.",
     "branding": {
-      "icon": "ListTodo"
+      "icon": "Toolbox"
     },
     "server": "./server.ts",
-    "app": "./app.tsx"
+    "app": "./app.tsx",
+    "host": "./host.ts"
   },
   "bbMarketplace": {},
   "dependencies": {
@@ -50,5 +51,10 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",
     "vaul": "^1.1.2"
+  },
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'test/*.test.ts'"
   }
 }
