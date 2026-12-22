@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# test-instance <start|stop|status> <a|b|c|d>
+# Starts/stops a throwaway bb (official 0.52.0 build) with its own data dir and ports.
+set -euo pipefail
+cmd="${1:?usage: test-instance <start|stop|status> <a|b|c|d>}"; inst="${2:?instance}"
+case "$inst" in a) port=48801 ;; b) port=48802 ;; c) port=48803 ;; d) port=48804 ;; *) echo "unknown instance" >&2; exit 2 ;; esac
+APP="/Applications/bb.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/dist/bb-app.js"
+DATA="$HOME/bb-link-test/${inst}"; LOGS="$HOME/bb-link-test/logs"; mkdir -p "$DATA" "$LOGS"
+for v in $(env | grep -o '^BB_[A-Z0-9_]*' || true); do unset "$v"; done
+case "$cmd" in
+  start)
+    if curl -s -o /dev/null "http://127.0.0.1:${port}/"; then echo "instance $inst already up on $port"; exit 0; fi
+    BROWSER=none nohup node "$APP" --data-dir "$DATA" --server-port "$port" --host-daemon-port "$((port + 10))" --no-in-app-updates --bundled > "$LOGS/${inst}.log" 2>&1 &
+    for i in $(seq 1 60); do sleep 1; curl -s -o /dev/null "http://127.0.0.1:${port}/" && { echo "instance $inst up: http://127.0.0.1:${port} (data $DATA)"; exit 0; }; done
+    echo "instance $inst did not come up; see $LOGS/${inst}.log" >&2; exit 1 ;;
+  stop) node "$APP" stop --data-dir "$DATA" ;;
+  status) curl -s -o /dev/null -w "instance $inst http %{http_code}\n" "http://127.0.0.1:${port}/" || echo "instance $inst down" ;;
+esac
