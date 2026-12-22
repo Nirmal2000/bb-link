@@ -85,11 +85,13 @@ Only the plugin with id `link` may call these; every other caller gets
 | `v1.secrets.list` `{ projectId, hostId }` | `{ files, skipped, missing, tracked }`: paths, sizes and modes |
 | `v1.secrets.hash` `{ projectId, hostId }` | `{ hash }`, the same hash `pack` returns |
 | `v1.secrets.requests` `{ projectId }` | `{ requests: [{ hostId, path }] }`: files agents reported missing |
-| `v1.secrets.pack` `{ projectId, hostId }` | `{ bundleBase64, hash }` |
+| `v1.secrets.pack` `{ projectId, hostId, paths? }` | `{ bundleBase64, hash }` |
 | `v1.secrets.unpack` `{ projectId, hostId, bundleBase64 }` | `{ files: [{ path, action }] }` |
 
 - `unpack` also clears the requests its files answer and tells the waiting
   agent to continue.
+- `pack` with `paths` packs those files instead of the listed ones. A path that
+  is not a regular, untracked file inside the project folder is left out.
 - The bundle is plaintext. The caller must seal it before it leaves the server.
 - It goes from the machine to the server over bb's machine connection, and
   between two plugins over bb's local HTTP API.

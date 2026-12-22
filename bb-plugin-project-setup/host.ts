@@ -42,8 +42,8 @@ export default experimental_defineHostEntry({
       const { hash, files } = await packSecretFiles(path);
       return { hash, files };
     },
-    packOpen: async ({ path }, context) => {
-      const { bytes, hash, files } = await packSecretFiles(path);
+    packOpen: async ({ path, paths }, context) => {
+      const { bytes, hash, files } = await packSecretFiles(path, paths);
       const id = openTransfer(bytes, retain(context));
       return { id, size: bytes.length, hash, files };
     },

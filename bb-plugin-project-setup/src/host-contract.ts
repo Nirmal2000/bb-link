@@ -86,7 +86,7 @@ export const hostContract = defineRpcContract({
   // A bundle can exceed one host call's size limit, so it moves in chunks. It
   // stays in the worker's memory and is never written to disk.
   packOpen: {
-    input: at,
+    input: at.extend({ paths: z.array(z.string()).max(500).optional() }),
     output: z.object({
       id: z.string(),
       size: z.number(),

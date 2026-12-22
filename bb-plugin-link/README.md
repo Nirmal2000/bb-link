@@ -5,10 +5,9 @@ Each person runs their own unmodified bb with this plugin and signs in to the
 same relay (`../relay`). The product and protocol are described in
 [`../SPEC.md`](../SPEC.md); this file covers the plugin.
 
-Status: the app half is complete against the RPC contract. The server half is
-still being built. It can host and mirror threads over the development hub, but
-sign-in, invites and project sharing are not connected to a relay yet. Until
-then, use the canned data below to see the whole interface.
+Thread and project sharing work over the relay. Sharing a project also needs the
+Project Setup plugin (`../bb-plugin-project-setup`) in every member's bb: it
+reads and writes the secret files and runs the setup.
 
 ## What it adds to bb
 

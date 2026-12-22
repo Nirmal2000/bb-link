@@ -31,10 +31,19 @@ export function createSecretFiles(
       return (await host.call("secretsHash", { path }, options)).hash;
     },
 
-    async pack(projectId: string, hostId: string): Promise<PackedSecrets> {
+    /** With `paths`: those untracked files instead of the ones setup/secrets.txt lists. */
+    async pack(
+      projectId: string,
+      hostId: string,
+      paths?: string[],
+    ): Promise<PackedSecrets> {
       const path = await checkoutPath(projectId, hostId);
       const options = { hostId, timeoutMs: TRANSFER_TIMEOUT_MS };
-      const { id, size, hash, files } = await host.call("packOpen", { path }, options);
+      const { id, size, hash, files } = await host.call(
+        "packOpen",
+        { path, ...(paths === undefined ? {} : { paths }) },
+        options,
+      );
       try {
         const bundle = Buffer.alloc(size);
         let offset = 0;

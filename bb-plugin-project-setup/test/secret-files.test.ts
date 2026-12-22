@@ -269,3 +269,24 @@ test("redaction removes env, JSON and whole-line values", async () => {
     "k=[secret] p=[secret] j=[secret] c=[secret] l=[secret] ok",
   );
 });
+
+test("files asked for by path: only untracked ones inside the project", async () => {
+  const root = project("/.env\n");
+  write(root, ".env", "A=1");
+  write(root, "certs/dev key.pem", "pem", 0o600);
+  write(root, "setup/notes", "x");
+  fs.symlinkSync("/etc/hosts", join(root, "link"));
+  fs.symlinkSync("/etc", join(root, "etc"));
+  const nested = join(root, "nested");
+  fs.mkdirSync(nested);
+  sh(nested, "init", "-q");
+  write(nested, "inner", "x");
+  sh(nested, "add", "inner");
+  sh(nested, "commit", "-qm", "inner");
+  const asked = [
+    "certs/dev key.pem", "certs", "src/index.js", "SRC/index.js", "link", "etc/hosts", "../x", "/etc/hosts",
+    ".git/config", "setup/notes", "absent", "*.pem", "nested/inner",
+  ];
+  const bundle = await packSecretFiles(root, asked);
+  assert.deepEqual(bundle.files, [{ path: "certs/dev key.pem", size: 3, mode: 0o600 }]);
+});

@@ -92,9 +92,15 @@ export interface SecretBundle {
  *
  * Layout: magic, uint32 header length, JSON header, then each file's bytes.
  */
-export async function packSecretFiles(projectPath: string): Promise<SecretBundle> {
+export async function packSecretFiles(
+  projectPath: string,
+  paths?: readonly string[],
+): Promise<SecretBundle> {
   const root = await repoRoot(projectPath);
-  const listed = (await listSecretFiles(root)).files;
+  const listed =
+    paths === undefined
+      ? (await listSecretFiles(root)).files
+      : await requestedFiles(root, paths);
   const files: SecretFile[] = [];
   const contents: Buffer[] = [];
   let total = 0;
@@ -123,6 +129,38 @@ export async function packSecretFiles(projectPath: string): Promise<SecretBundle
   length.writeUInt32BE(header.length);
   const bytes = Buffer.concat([MAGIC, length, header, ...contents]);
   return { bytes, hash: bundleHash(bytes), files };
+}
+
+/**
+ * The files among `paths` that may be handed out although no list names them:
+ * regular files inside the project folder that git does not track. The others
+ * are left out, so the caller sees from the bundle's files what is missing.
+ */
+async function requestedFiles(
+  root: string,
+  paths: readonly string[],
+): Promise<{ path: string }[]> {
+  const files: { path: string }[] = [];
+  for (const path of [...new Set(paths)].sort(compareBytes)) {
+    try {
+      assertSafePath(path);
+      await assertRealParents(root, path);
+    } catch {
+      continue;
+    }
+    const stat = await lstatOrNull(join(root, path));
+    if (stat === null || !stat.isFile()) continue;
+    const spec = `:(top,literal,icase)${path}`;
+    if ((await git(["ls-files", "--cached", "-z", "--", spec], { cwd: root })) !== "") {
+      continue;
+    }
+    // Empty for a file in another repository inside this one, such as a submodule.
+    const untracked = await git(["ls-files", "--others", "-z", "--", spec], {
+      cwd: root,
+    });
+    if (untracked !== "") files.push({ path });
+  }
+  return files;
 }
 
 export function bundleHash(bytes: Uint8Array): string {

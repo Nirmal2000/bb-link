@@ -96,7 +96,8 @@ export const rpcContract = defineRpcContract({
     }),
   },
   "v1.secrets.pack": {
-    input: target,
+    // With `paths`: those untracked files, listed in setup/secrets.txt or not.
+    input: target.extend({ paths: z.array(z.string()).max(500).optional() }),
     output: z.object({ bundleBase64: z.string(), hash: z.string() }),
   },
   "v1.secrets.unpack": {

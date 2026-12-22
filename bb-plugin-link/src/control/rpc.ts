@@ -5,7 +5,7 @@ import { linkRpcContract } from "../rpc-schemas.ts";
 import { LinkError } from "./errors.ts";
 import type { Control } from "./index.ts";
 
-export function registerLinkRpc(bb: BbPluginApi, { account, shares, links }: Control): void {
+export function registerLinkRpc(bb: BbPluginApi, { account, shares, projects, links }: Control): void {
   /** Expected failures reach the app with their message and are not counted as plugin errors. */
   async function answer<T>(work: () => T | Promise<T>): Promise<T> {
     try {
@@ -14,9 +14,6 @@ export function registerLinkRpc(bb: BbPluginApi, { account, shares, links }: Con
       throw error instanceof LinkError ? new Refusal({ code: error.code, message: error.message }) : error;
     }
   }
-  const noProjects = (): never => {
-    throw new Refusal({ code: "conflict", message: "Sharing projects is not available yet." });
-  };
 
   bb.rpc.register(linkRpcContract, {
     "account.status": () => account.status(),
@@ -38,8 +35,9 @@ export function registerLinkRpc(bb: BbPluginApi, { account, shares, links }: Con
     "invites.list": () => ({ invites: shares.invites() }),
     "invites.accept": ({ shareId }) => answer(async () => (await shares.accept(shareId), {})),
     "invites.decline": ({ shareId }) => answer(async () => (await shares.decline(shareId), {})),
-    "projects.linked": () => ({ projects: [] }),
-    "projects.share": noProjects,
-    "projects.removePerson": noProjects,
+    "projects.linked": () => ({ projects: projects.linked() }),
+    "projects.share": ({ projectId, login }) => answer(async () => ({ state: await projects.share(projectId, login) })),
+    "projects.removePerson": ({ projectId, userId }) =>
+      answer(async () => ({ state: await projects.removePerson(projectId, userId) })),
   });
 }
