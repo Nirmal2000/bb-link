@@ -101,7 +101,9 @@ Only the plugin with id `link` may call these; every other caller gets
 Bundle layout: `BBSECRETS1\n`, a big-endian uint32 header length, a JSON header
 `{ version: 1, files: [{ path, size, mode }] }`, then each file's bytes in
 order. The hash is the SHA-256 of the whole bundle. The same paths, modes and
-bytes always give the same hash.
+bytes always give the same hash. Each machine hashes what its own
+`setup/secrets.txt` lists, so compare hashes only between checkouts with the
+same list.
 
 ## `.bb-env-setup.sh`
 
