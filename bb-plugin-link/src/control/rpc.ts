@@ -17,11 +17,12 @@ export function registerLinkRpc(bb: BbPluginApi, { account, shares, projects, li
 
   bb.rpc.register(linkRpcContract, {
     "account.status": () => account.status(),
+    "account.setRelay": ({ relayUrl }) => answer(() => account.setRelay(relayUrl)),
     "account.signInDev": ({ relayUrl, login, name }) => answer(() => account.signInDev(relayUrl, login, name)),
     "account.signInStart": ({ relayUrl }) => answer(() => account.signInStart(relayUrl)),
     "account.signOut": () => answer(() => account.signOut()),
     "contacts.list": () => answer(async () => ({ people: await shares.contacts() })),
-    "threads.linked": () => ({ threads: shares.linked() }),
+    "threads.linked": () => ({ threads: shares.linked(), sections: shares.sections() }),
     "threads.state": ({ threadId }) => answer(() => shares.threadState(threadId)),
     "threads.share": ({ threadId, login }) => answer(async () => ({ state: await shares.share(threadId, login) })),
     "threads.removePerson": ({ threadId, userId }) =>

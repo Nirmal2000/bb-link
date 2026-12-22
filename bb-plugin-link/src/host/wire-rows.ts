@@ -1,6 +1,6 @@
 /** Turns bb's timeline rows into the rows a mirror receives. Pure. */
 import type { ItemShape, TimelineRow } from "../bb-types.ts";
-import { MAX_TEXT, type ItemStatus, type Person, type WireRow } from "../protocol/channel.ts";
+import { MAX_PROSE, MAX_TEXT, type ItemStatus, type Person, type WireRow } from "../protocol/channel.ts";
 
 export interface Attribution {
   author: Person;
@@ -18,7 +18,7 @@ export interface WireContext {
 export function clip(text: string, max = MAX_TEXT): string {
   if (text.length <= max) return text;
   const half = Math.floor(max / 2);
-  return `${text.slice(0, half)}\n[… ${text.length - 2 * half} characters not shared …]\n${text.slice(-half)}`;
+  return `${text.slice(0, half)}\n[… ${text.length - 2 * half} characters not shown …]\n${text.slice(-half)}`;
 }
 
 export interface FlatRow {
@@ -85,7 +85,7 @@ export function toWireRows(rows: readonly TimelineRow[], context: WireContext): 
       turnId: null,
       at: 0,
       channel: "reasoning",
-      text: clip(thinking.text),
+      text: clip(thinking.text, MAX_PROSE),
       live: true,
       parentCallId: null,
     });
@@ -101,7 +101,7 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
         ...base,
         kind: "text",
         channel: "assistant",
-        text: clip(row.text),
+        text: clip(row.text, MAX_PROSE),
         live: last && context.running,
         parentCallId,
       };
@@ -110,7 +110,7 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
     return {
       ...base,
       kind: "user",
-      text: clip(row.text),
+      text: clip(row.text, MAX_PROSE),
       origin: row.initiator === "user" ? "person" : row.initiator,
       author: attribution?.author ?? null,
       messageId: attribution?.messageId ?? null,
@@ -129,7 +129,7 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
           ...base,
           kind: "text",
           channel: "reasoning",
-          text: clip(row.detail ?? row.title),
+          text: clip(row.detail ?? row.title, MAX_PROSE),
           live: false,
           parentCallId,
         };
@@ -139,14 +139,16 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
           : { ...base, kind: "notice", level: "compaction", title: row.title, detail: row.detail };
       case "warning":
       case "deprecation":
-        // Which services the owner's agent is signed in to is the owner's business.
-        if (/^MCP server "/u.test(row.title)) return null;
+        // How the owner's agent is set up and signed in is the owner's business.
+        // It says so when it starts, before a turn, and may name files there.
+        if (turnId === null || /^MCP server "/u.test(row.title)) return null;
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
       case "context-clear":
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
+      case "thread-interrupted":
+        return { ...base, kind: "notice", level: "stopped", title: row.title, detail: null };
       default:
-        // Provisioning, parent changes, unknown provider events and "stopped"
-        // markers are about the host's own machine; the turn's ending says the rest.
+        // Provisioning, parent changes and unknown provider events are about the host's own machine.
         return null;
     }
   }
@@ -164,7 +166,7 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
     exitCode: row.workKind === "command" ? row.exitCode : null,
     denied: "approvalStatus" in row && row.approvalStatus === "denied",
     ...("presentation" in row && row.presentation !== undefined ? { presentation: row.presentation } : {}),
-    interactionId: row.workKind === "question" ? row.interactionId : null,
+    interactionId: row.workKind === "question" || row.workKind === "form" ? row.interactionId : null,
   };
 }
 
@@ -266,6 +268,8 @@ function workShape(row: WorkRow): { shape: ItemShape; output?: string } | null {
       // The mirror's bb may lack the plugin that draws this kind; a tool call always draws.
       return { shape: { type: "tool", tool: row.extensionKind, args: clipJson(row.payload) } };
     case "form":
+      // As a question: a guest who may answer it gets it as a request, not as a row.
+      if (row.status === "pending") return null;
       return { shape: { type: "tool", tool: row.title, args: { status: row.lifecycle } } };
     case "question":
       if (row.lifecycle === "pending" || row.lifecycle === "resolving") return null;

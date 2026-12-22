@@ -10,7 +10,7 @@ import { createThreadLinks, type ThreadLinks } from "../threads.ts";
 import { createAccount, type Account } from "./account.ts";
 import { createProjectHost } from "./project-host.ts";
 import { createProjects, type Projects } from "./projects.ts";
-import { createRelayHttp, normalizeRelayUrl } from "./relay-http.ts";
+import { createRelayHttp } from "./relay-http.ts";
 import { createRelayTransport } from "./relay-transport.ts";
 import { createSections } from "./sections.ts";
 import { createSetupPlugin } from "./setup-plugin.ts";
@@ -23,47 +23,46 @@ const FINISH_MS = 2_000;
 /** Makes up for a thread event that was missed. */
 const RECONCILE_MS = 60_000;
 
-/** The setting can be typed by hand. What is not an address is kept, and fails to connect. */
-function tidy(url: string): string {
-  try {
-    return normalizeRelayUrl(url);
-  } catch {
-    return url;
-  }
-}
-
 export interface Control {
   account: Account;
   shares: Shares;
   projects: Projects;
   links: ThreadLinks;
-  /** The relay address setting was changed, by anyone. */
-  relayUrlChanged(url: string): void;
   /** Resolves soon after the signal aborts. */
   run(signal: AbortSignal): Promise<void>;
   dispose(): void;
 }
 
-export function createControl(
-  bb: BbPluginApi,
-  relayUrlSetting: { initial: string; save(url: string): Promise<unknown> },
-): Control {
+const RELAY_URL_KEY = "relay-url";
+
+export async function createControl(bb: BbPluginApi): Promise<Control> {
   const db = bb.storage.database();
   bb.storage.migrate(db, MIGRATIONS);
   const store = createShareStore(db);
   const warn = (message: string) => bb.log.warn(message);
   const publish = (event: LinkChangedEvent) => bb.realtime.publish(LINK_CHANGED_CHANNEL, { ...event });
   const transport = createRelayTransport(warn);
-  let relayUrl = tidy(relayUrlSetting.initial);
+  const vault = createVault(() => bb.storage.experimental_directory());
+  // Versions before this one kept the address in a setting; the sign-in names it too.
+  let relayUrl = (await bb.storage.kv.get<string>(RELAY_URL_KEY)) ?? vault.session()?.relayUrl ?? "";
   let unsubscribe = () => {};
   let disposed = false;
 
   const links = createThreadLinks({ bb, db, transport, onMirrorDeleted: (channelId) => shares.mirrorDeleted(channelId) });
   const sections = createSections(
-    { list: () => bb.sdk.threadSections.list(), create: (args) => bb.sdk.threadSections.create(args) },
+    {
+      list: () => bb.sdk.threadSections.list(),
+      create: (args) => bb.sdk.threadSections.create(args),
+      remove: (sectionId) => bb.sdk.threadSections.delete({ id: sectionId }),
+      async isEmpty(sectionId) {
+        for (const archived of [false, true]) {
+          if ((await bb.sdk.threads.list({ sectionId, archived, includeHidden: true, limit: 1 })).length > 0) return false;
+        }
+        return true;
+      },
+    },
     store,
   );
-  const vault = createVault(() => bb.storage.experimental_directory());
   const projects: Projects = createProjects({
     shares: () => shares,
     store,
@@ -82,6 +81,8 @@ export function createControl(
     projectName: async (projectId) => (await bb.sdk.projects.get({ projectId })).name,
     sectionFor: sections.sectionFor,
     projects: projects.side,
+    tidySections: sections.removeEmpty,
+    sections: store.sectionIds,
     setNodes: transport.setNodes,
     me: () => account.me(),
     publish,
@@ -94,7 +95,7 @@ export function createControl(
       get: () => relayUrl,
       async set(url) {
         relayUrl = url;
-        await relayUrlSetting.save(url);
+        await bb.storage.kv.set(RELAY_URL_KEY, url);
       },
     },
     nodeId: store.nodeId,
@@ -130,7 +131,10 @@ export function createControl(
     }
   }
 
-  bb.events.on("thread.deleted", ({ thread }) => shares.localThreadChanged(thread.id));
+  bb.events.on("thread.deleted", ({ thread }) => {
+    shares.localThreadChanged(thread.id);
+    if (thread.sectionId !== null && store.sectionOwner(thread.sectionId) !== null) shares.tidy();
+  });
   for (const event of ["thread.created", "thread.archived", "thread.unarchived", "thread.deleted"] as const) {
     bb.events.on(event, ({ thread }) => {
       if (thread.providerId !== LINK_PROVIDER_ID) projects.localProjectChanged(thread.projectId);
@@ -148,12 +152,6 @@ export function createControl(
     shares,
     projects,
     links,
-    relayUrlChanged(typed) {
-      const url = tidy(typed);
-      if (url === relayUrl) return;
-      relayUrl = url;
-      void account.relayUrlChanged();
-    },
     async run(signal) {
       unsubscribe();
       const offs = [

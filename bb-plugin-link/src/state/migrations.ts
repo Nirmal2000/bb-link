@@ -98,4 +98,8 @@ export const MIGRATIONS: string[] = [
      share_id TEXT PRIMARY KEY,
      link TEXT NOT NULL
    )`,
+  // The last host row up to which the copy is complete, in the host's order.
+  `ALTER TABLE mirrors ADD COLUMN copied_to TEXT`,
+  // Whether the plugin made the section (1) or found one of that name (0).
+  `ALTER TABLE sections ADD COLUMN made INTEGER NOT NULL DEFAULT 1`,
 ];

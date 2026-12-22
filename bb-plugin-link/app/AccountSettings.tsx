@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { FormEvent } from "react";
 import {
   UrlLink,
@@ -96,92 +96,168 @@ function SignedIn({
 }
 
 function SignedOut({ account }: { account: LinkAccountStatus }) {
+  const [changing, setChanging] = useState(false);
+  if (account.pendingSignIn)
+    return <WaitForGitHub pending={account.pendingSignIn} />;
+  const answered =
+    account.githubSignInAvailable || account.devSignInAvailable;
+  return changing || account.relayUrl === null || !answered ? (
+    <RelayForm account={account} onDone={() => setChanging(false)} />
+  ) : (
+    <SignInChoices
+      account={account}
+      relayUrl={account.relayUrl}
+      onChangeRelay={() => setChanging(true)}
+    />
+  );
+}
+
+function WaitForGitHub({
+  pending,
+}: {
+  pending: NonNullable<LinkAccountStatus["pendingSignIn"]>;
+}) {
   const call = useLinkCall();
   const { busy, error, run } = useAccountAction();
-  const [relayUrl, setRelayUrl] = useState(account.relayUrl ?? "");
-  const [name, setName] = useState("");
-  useEffect(() => {
-    if (account.relayUrl !== null) setRelayUrl(account.relayUrl);
-  }, [account.relayUrl]);
-  const relay = relayUrl.trim();
-  const pending = account.pendingSignIn;
+  return (
+    <SettingsList label="Account">
+      <SettingsListItem
+        title="Enter this code on GitHub"
+        error={error}
+        control={
+          <>
+            <button
+              type="button"
+              className="rounded-md bg-muted px-2 py-1 font-mono text-sm font-medium text-foreground"
+              title="Copy"
+              aria-label={`Copy code ${pending.userCode}`}
+              onClick={() => void copyToClipboard({ text: pending.userCode })}
+            >
+              {pending.userCode}
+            </button>
+            <Button asChild size="sm">
+              <UrlLink href={pending.verificationUri}>Open GitHub</UrlLink>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={() => void run(() => call("account.signOut", {}))}
+            >
+              Cancel
+            </Button>
+          </>
+        }
+      />
+    </SettingsList>
+  );
+}
 
-  if (pending)
-    return (
-      <SettingsList label="Account">
-        <SettingsListItem
-          title="Enter this code on GitHub"
-          error={error}
-          control={
-            <>
-              <button
-                type="button"
-                className="rounded-md bg-muted px-2 py-1 font-mono text-sm font-medium text-foreground"
-                title="Copy"
-                aria-label={`Copy code ${pending.userCode}`}
-                onClick={() =>
-                  void copyToClipboard({ text: pending.userCode })
-                }
-              >
-                {pending.userCode}
-              </button>
-              <Button asChild size="sm">
-                <UrlLink href={pending.verificationUri}>Open GitHub</UrlLink>
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy}
-                onClick={() => void run(() => call("account.signOut", {}))}
-              >
-                Cancel
-              </Button>
-            </>
-          }
-        />
-      </SettingsList>
-    );
-
-  const signInDev = (event: FormEvent) => {
+/** First step: which relay. It has to answer before anything else is offered. */
+function RelayForm({
+  account,
+  onDone,
+}: {
+  account: LinkAccountStatus;
+  onDone(): void;
+}) {
+  const call = useLinkCall();
+  const { busy, error, run } = useAccountAction();
+  const [typed, setTyped] = useState(account.relayUrl ?? "");
+  const relayUrl = typed.trim();
+  const connect = (event: FormEvent) => {
     event.preventDefault();
-    const login = name.trim();
-    if (login !== "" && relay !== "")
-      void run(() => call("account.signInDev", { relayUrl: relay, login }));
+    if (relayUrl === "") return;
+    void run(async () => {
+      const next = await call("account.setRelay", { relayUrl });
+      onDone();
+      return next;
+    });
   };
   return (
     <SettingsList label="Account">
       <SettingsListItem
         title="Relay address"
+        error={error ?? account.signInError}
         control={
-          <Input
-            type="url"
-            value={relayUrl}
-            onChange={(event) => setRelayUrl(event.target.value)}
-            placeholder="https://"
-            aria-label="Relay address"
-            spellCheck={false}
-            className="w-72 max-w-full"
-          />
+          <form className="flex min-w-0 items-center gap-2" onSubmit={connect}>
+            <Input
+              value={typed}
+              onChange={(event) => setTyped(event.target.value)}
+              placeholder="https://"
+              aria-label="Relay address"
+              inputMode="url"
+              spellCheck={false}
+              autoCapitalize="none"
+              className="w-72 min-w-0"
+            />
+            <Button type="submit" size="sm" disabled={busy || relayUrl === ""}>
+              Continue
+            </Button>
+          </form>
         }
       />
+    </SettingsList>
+  );
+}
+
+function SignInChoices({
+  account,
+  relayUrl,
+  onChangeRelay,
+}: {
+  account: LinkAccountStatus;
+  relayUrl: string;
+  onChangeRelay(): void;
+}) {
+  const call = useLinkCall();
+  const { busy, error, run } = useAccountAction();
+  const [name, setName] = useState("");
+  const login = name.trim();
+  const problem = error ?? account.signInError;
+  const { githubSignInAvailable: github } = account;
+  const signInDev = (event: FormEvent) => {
+    event.preventDefault();
+    if (login !== "")
+      void run(() => call("account.signInDev", { relayUrl, login }));
+  };
+  return (
+    <SettingsList label="Account">
       <SettingsListItem
-        title="Account"
-        error={error}
+        title="Relay"
+        meta={[relayUrl]}
         control={
           <Button
+            variant="outline"
             size="sm"
-            disabled={busy || relay === ""}
-            onClick={() =>
-              void run(() => call("account.signInStart", { relayUrl: relay }))
-            }
+            disabled={busy}
+            onClick={onChangeRelay}
           >
-            Sign in with GitHub
+            Change
           </Button>
         }
       />
+      {github ? (
+        <SettingsListItem
+          title="GitHub"
+          error={problem}
+          control={
+            <Button
+              size="sm"
+              disabled={busy}
+              onClick={() =>
+                void run(() => call("account.signInStart", { relayUrl }))
+              }
+            >
+              Sign in with GitHub
+            </Button>
+          }
+        />
+      ) : null}
       {account.devSignInAvailable ? (
         <SettingsListItem
           title="Developer sign-in"
+          error={github ? null : problem}
           control={
             <form className="flex items-center gap-2" onSubmit={signInDev}>
               <Input
@@ -197,7 +273,7 @@ function SignedOut({ account }: { account: LinkAccountStatus }) {
                 type="submit"
                 variant="outline"
                 size="sm"
-                disabled={busy || relay === "" || name.trim() === ""}
+                disabled={busy || login === ""}
               >
                 Sign in
               </Button>

@@ -18,7 +18,10 @@ import { createPoked, createSerial, errorText } from "../serial.ts";
 import type { HostMessageRecord, ThreadStore } from "../state/thread-store.ts";
 import type { FrameSender, IncomingFrame, LinkTransport } from "../transport.ts";
 import { createChannelLog } from "./channel-log.ts";
+import { createHistory, type History } from "./history.ts";
+import { createIncomingFiles, type IncomingFile } from "./incoming-files.ts";
 import { matchRemoteMessage, messageLabel, safeVisibleText } from "./labels.ts";
+import { answerOpening, wireInteraction } from "./questions.ts";
 import { applyRowsDelta, type TimelineRowsDelta } from "./timeline-window.ts";
 import { flattenRows, toWireRows, turnEndings, type Attribution } from "./wire-rows.ts";
 
@@ -26,9 +29,7 @@ const REFRESH_GAP_MS = 120;
 const RETRY_MS = 3000;
 /** Turns read again on every change; what slides out of this window is kept as it was. */
 const WINDOW_SEGMENTS = 20;
-const PAGE_SEGMENTS = 100;
-/** Turns of history a mirror gets; older ones stay on the host only. */
-const HISTORY_SEGMENTS = 300;
+const PAGE_SEGMENTS = 50;
 const KEPT_RESOLVED = 20;
 
 export interface HostDeps {
@@ -108,7 +109,11 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
   const log = createChannelLog(randomUUID());
   const inbox = createSerial();
   let timeline: { rows: TimelineRow[]; tag: string } | null = null;
-  let older: TimelineRow[] = [];
+  /** What came before the first read of the thread. */
+  let history: History | null = null;
+  const historyJobs = new Set<string>();
+  const historyTurn = createSerial();
+  const files = createIncomingFiles();
   let ready = false;
   /** Nodes that asked before the first read of the thread finished. */
   const waiting = new Set<string>();
@@ -156,28 +161,38 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
       }
     }
     const read = await bb.sdk.threads.timeline({ threadId, includeNestedRows: true, segmentLimit: WINDOW_SEGMENTS });
-    if (!ready) older = await readOlder(read.timelinePage.olderCursor);
+    history ??= createHistory({ end: read.timelinePage.olderCursor, read: readPage });
     timeline = { rows: read.rows, tag: read.tag };
     return { rows: read.rows, thinking: read.activeThinking };
   }
 
-  async function readOlder(
-    first: { anchorSeq: number; anchorId: string } | null,
-  ): Promise<TimelineRow[]> {
-    let cursor = first;
-    let rows: TimelineRow[] = [];
-    for (let read = WINDOW_SEGMENTS; cursor !== null && read < HISTORY_SEGMENTS; read += PAGE_SEGMENTS) {
-      const page = await bb.sdk.threads.timeline({
-        threadId,
-        includeNestedRows: true,
-        segmentLimit: PAGE_SEGMENTS,
-        beforeAnchorSeq: cursor.anchorSeq,
-        beforeAnchorId: cursor.anchorId,
-      });
-      rows = [...page.rows, ...rows];
-      cursor = page.timelinePage.olderCursor;
+  async function readPage(cursor: { anchorSeq: number; anchorId: string }) {
+    const page = await bb.sdk.threads.timeline({
+      threadId,
+      includeNestedRows: true,
+      segmentLimit: PAGE_SEGMENTS,
+      beforeAnchorSeq: cursor.anchorSeq,
+      beforeAnchorId: cursor.anchorId,
+    });
+    const attributions = await attribute(page.rows);
+    return {
+      rows: toWireRows(page.rows, { running: false, thinking: null, attribution: (rowId) => attributions.get(rowId) ?? null }),
+      endings: turnEndings(page.rows),
+      older: page.timelinePage.olderCursor,
+    };
+  }
+
+  async function sendHistory(after: string | null, nodeId: string): Promise<void> {
+    // A mirror that waited long asks again; the answer under way is enough.
+    if (history === null || historyJobs.has(nodeId)) return;
+    historyJobs.add(nodeId);
+    try {
+      for (const part of await historyTurn(() => history!.following(after))) send(part, nodeId);
+    } catch (error) {
+      bb.log.warn(`could not read the history of shared thread ${threadId}: ${errorText(error)}`);
+    } finally {
+      historyJobs.delete(nodeId);
     }
-    return rows;
   }
 
   let thinking: { id: string; text: string } | null = null;
@@ -191,7 +206,7 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
     const running = isRunning(before.status) || isRunning(thread.status);
     if (isRunning(before.status) !== isRunning(thread.status)) refresh.poke();
     if (read.thinking !== undefined) thinking = read.thinking;
-    const rows = ready ? read.rows : [...older, ...read.rows];
+    const { rows } = read;
     const interactions = await readInteractions();
     const attributions = await attribute(rows);
     if (disposed) return;
@@ -203,7 +218,6 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
       interactions,
       resolved,
     });
-    older = [];
     if (!ready) {
       ready = true;
       announce();
@@ -214,8 +228,7 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
 
   async function readInteractions(): Promise<WireInteraction[]> {
     const list: PendingInteraction[] = await bb.sdk.threads.interactions.list({ threadId });
-    // A form of a plugin on this bb needs that plugin to draw it, so it stays here.
-    const pending = list.filter((entry) => entry.status === "pending" && entry.payload.kind !== "plugin");
+    const pending = list.filter((entry) => entry.status === "pending").flatMap((entry) => wireInteraction(entry) ?? []);
     const ids = pending.map((entry) => entry.id);
     for (const id of pendingIds) {
       if (ids.includes(id)) continue;
@@ -227,7 +240,7 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
       answeredBy.delete(id);
     }
     pendingIds = ids;
-    return pending.map((entry) => ({ id: entry.id, payload: entry.payload as WireInteraction["payload"] }));
+    return pending;
   }
 
   /** Finds out, for user messages not looked at before, which remote person wrote them. */
@@ -270,7 +283,7 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
   }
 
   function sendSnapshot(nodeId: string): void {
-    for (const part of log.snapshot()) send(part, nodeId);
+    for (const part of log.snapshot(history?.exists)) send(part, nodeId);
   }
 
   function subscribe(message: Extract<MirrorMessage, { t: "subscribe" }>, nodeId: string): void {
@@ -304,13 +317,16 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
     const label = messageLabel(from.user, transport.self()?.user ?? null, intro);
     store.addHostMessage({ messageId, threadId, person: from.user, nodeId: from.nodeId, label, text });
     try {
+      const attached = await upload(files.take(from.nodeId, message.files ?? []));
+      if (text.trim() === "" && attached.length === 0) throw new Error("the message is empty");
       const result = await bb.sdk.threads.send({
         threadId,
         // What the app's own Enter key does: join a run that is going, else start one.
         mode: "steer-if-active",
         input: [
           { type: "text", text: label, mentions: [], visibility: "agent-only" },
-          { type: "text", text, mentions: [] },
+          ...(text === "" ? [] : [{ type: "text" as const, text, mentions: [] }]),
+          ...attached,
         ],
       });
       if (intro) store.markIntroSent(threadId);
@@ -329,18 +345,50 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
     refresh.poke();
   }
 
+  /** Puts a guest's files where bb keeps the files attached to this project's messages. */
+  async function upload(incoming: IncomingFile[]) {
+    if (incoming.length === 0) return [];
+    const { projectId } = await bb.sdk.threads.get({ threadId });
+    return Promise.all(
+      incoming.map(async ({ name, mimeType, bytes }) => {
+        const stored = await bb.sdk.projects.attachments.upload({
+          projectId,
+          clientFile: bytes,
+          filename: name,
+          ...(mimeType === null ? {} : { mimeType }),
+        });
+        return stored.type === "localImage"
+          ? { type: stored.type, path: stored.path }
+          : { type: stored.type, path: stored.path, name: stored.name, sizeBytes: stored.sizeBytes, mimeType: stored.mimeType };
+      }),
+    );
+  }
+
   async function takeAnswer(message: Extract<MirrorMessage, { t: "answer" }>, from: FrameSender): Promise<void> {
     const { interactionId } = message;
     answeredBy.set(interactionId, from.user);
+    const messageId = `answer:${interactionId}`;
     try {
-      await bb.sdk.threads.interactions.resolve({
-        threadId,
-        interactionId,
-        resolution: message.resolution as InteractionResolution,
-      });
+      const entry = await bb.sdk.threads.interactions.get({ threadId, interactionId });
+      if (entry.payload.kind === "plugin") {
+        if (wireInteraction(entry) === null) throw new Error("this form can only be answered by the owner");
+        const opening = answerOpening(entry);
+        if (opening !== null && store.hostMessage(messageId) === null) {
+          store.addHostMessage({ messageId, threadId, person: from.user, nodeId: from.nodeId, label: "", text: opening });
+        }
+        const { answers } = message.resolution;
+        await bb.sdk.threads.interactions.respond({ threadId, interactionId, value: { answers } as never });
+      } else {
+        await bb.sdk.threads.interactions.resolve({
+          threadId,
+          interactionId,
+          resolution: message.resolution as InteractionResolution,
+        });
+      }
       send({ t: "answer.result", interactionId, ok: true, error: null }, from.nodeId);
     } catch (error) {
       answeredBy.delete(interactionId);
+      if (store.hostMessage(messageId)?.rowId === null) store.settleHostMessage(messageId, { state: "failed" });
       send({ t: "answer.result", interactionId, ok: false, error: errorText(error) }, from.nodeId);
     }
     refresh.poke();
@@ -371,6 +419,10 @@ function createChannel(deps: HostDeps, threadId: string, channelId: string) {
       switch (message.t) {
         case "subscribe":
           return subscribe(message, frame.from.nodeId);
+        case "history":
+          return void sendHistory(message.after, frame.from.nodeId);
+        case "file":
+          return files.add(frame.from.nodeId, message);
         case "message":
           return void inbox(() => takeMessage(message, frame.from));
         case "answer":

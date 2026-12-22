@@ -140,12 +140,14 @@ test("being removed ends the mirror; being added again takes the same thread up"
   const bb = await guest();
   bb.relay.push("share.removed", { shareId: "s1" });
   await until(() => bb.plane.mirrors.get("mirror-1")!.ended, "the mirror ends");
-  assert.deepEqual(bb.shares.linked(), []);
+  const [copy, ...others] = bb.shares.linked();
+  assert.deepEqual([copy?.ended, copy?.host.login, copy?.canManage, others.length], [true, "ana", false, 0], "the UI is told it ended");
   assert.match((await bb.shares.threadState("mirror-1")).cannotShareReason ?? "", /copy of a thread Ana no longer shares/);
 
   bb.relay.push("share.changed", { share: bb.share });
   bb.relay.push("channel.opened", { channel: bb.channel });
   await until(() => !bb.plane.mirrors.get("mirror-1")!.ended, "the mirror goes on");
+  assert.equal(bb.shares.linked()[0]?.ended, undefined);
   assert.equal(bb.plane.mirrors.size, 1);
 });
 
@@ -161,7 +163,7 @@ test("changes missed while away are made up for after the reconnect", async () =
   bb.relay.setState("online");
   await until(() => bb.plane.mirrors.size === 2, "the new share is mirrored");
   assert.equal(bb.plane.mirrors.get("mirror-1")!.ended, true);
-  assert.deepEqual(names(bb.shares.linked().map((state) => state.host)), ["cat"]);
+  assert.deepEqual(names(bb.shares.linked().filter((state) => !state.ended).map((state) => state.host)), ["cat"]);
   assert.equal(bb.shares.invites().length, 1);
 });
 
@@ -205,7 +207,8 @@ test("after a restart shares are known before the relay answers, but not to anot
   const again = control(ben, { db: bb.db, plane: bb.plane });
   assert.equal(again.shares.linked().length, 1);
   again.signedIn.user = cat;
-  assert.deepEqual(again.shares.linked(), []);
+  const [copy] = again.shares.linked();
+  assert.deepEqual([copy?.host.login, copy?.shareId, copy?.hostOnline, names(copy!.people)], ["ana", "", false, ["ana"]], "only whose copy it is");
 });
 
 test("a thread one hosts on another computer is not mirrored here", async () => {
@@ -228,7 +231,10 @@ test("sections: one per owner and project, remade when removed, apart for namesa
       list.push({ id: `sec${list.length + 1}-${name}`, name });
       return list.at(-1)!;
     },
+    remove: async (id: string) => void list.splice(list.findIndex((section) => section.id === id), 1),
+    isEmpty: async (id: string) => !full.has(id),
   };
+  const full = new Set<string>();
   const sections = createSections(api, createShareStore(bb.db as never));
   const anaLopez = { ...ana, name: "Ana Lopez" };
   const first = await sections.sectionFor(anaLopez, "storefront");
@@ -238,4 +244,14 @@ test("sections: one per owner and project, remade when removed, apart for namesa
   list.shift();
   await sections.sectionFor(anaLopez, "storefront");
   assert.equal(list.at(-1)?.name, "storefront · Ana");
+
+  // A section the person already had is used, and is theirs to remove.
+  list.push({ id: "theirs", name: "docs · Ana" });
+  assert.equal(await sections.sectionFor(anaLopez, "docs"), "theirs");
+  full.add(list.find((section) => section.name === "storefront · Ana")!.id);
+  await sections.removeEmpty();
+  assert.deepEqual(list.map((section) => section.name), ["storefront · Ana", "docs · Ana"]);
+  full.clear();
+  await sections.removeEmpty();
+  assert.deepEqual(list.map((section) => section.name), ["docs · Ana"]);
 });

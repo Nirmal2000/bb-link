@@ -6,9 +6,12 @@ import {
 } from "@/components/ui/hover-card";
 import { PEOPLE_LIST_CARD_CLASS, PeopleList } from "./PeopleList";
 import {
+  contains,
   picturesAt,
   picturesBox,
   picturesOnTop,
+  picturesReach,
+  rowLinkOf,
   ROW_LINK,
   type Box,
 } from "./row-pictures";
@@ -73,6 +76,29 @@ function watchRows(show: (card: OpenCard | null) => void): () => void {
   /** Pictures that were pressed stay quiet until the pointer leaves them. */
   let pressed: Element | null = null;
   let lastKey = "";
+  /** The row under the pointer. */
+  let row: Element | null = null;
+  /**
+   * The row the pointer came onto at its pictures. They slide away from under
+   * it, so their old place counts as theirs until the pointer goes elsewhere.
+   */
+  let enteredOn: Element | null = null;
+
+  const picturesUnder = (event: PointerEvent): Element | null => {
+    const { target, clientX: x, clientY: y } = event;
+    const link = rowLinkOf(target);
+    if (link !== row) {
+      row = link;
+      const rest = link && picturesBox(link, true);
+      enteredOn = rest && contains(rest, x, y) ? link : null;
+    }
+    if (enteredOn) {
+      const reach = picturesReach(enteredOn);
+      if (reach && contains(reach, x, y)) return enteredOn;
+      enteredOn = null;
+    }
+    return picturesAt(target, x, y);
+  };
 
   const forget = () => {
     clearTimeout(openTimer);
@@ -130,7 +156,7 @@ function watchRows(show: (card: OpenCard | null) => void): () => void {
       forget();
       return stay();
     }
-    const link = picturesAt(target, event.clientX, event.clientY);
+    const link = picturesUnder(event);
     if (link !== pressed) pressed = null;
     if (link && !pressed && event.buttons === 0)
       return openSoon(link, OPEN_MS);
@@ -138,12 +164,13 @@ function watchRows(show: (card: OpenCard | null) => void): () => void {
     closeSoon();
   };
   const onPointerLeave = () => {
+    row = enteredOn = null;
     forget();
     closeSoon();
   };
   const onPointerDown = (event: PointerEvent) => {
     if (event.target instanceof Element && event.target.closest(CARD)) return;
-    pressed = picturesAt(event.target, event.clientX, event.clientY);
+    pressed = picturesUnder(event);
     close();
   };
   const onFocusIn = (event: FocusEvent) => {

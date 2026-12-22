@@ -39,10 +39,6 @@ function bbAccount(t: TestContext, dir = mkdtempSync(join(tmpdir(), "bb-link-acc
     account, vault, dir, abort, ran,
     client: () => client,
     nodeId: () => selfNode,
-    setUrl: (url: string) => {
-      relayUrl = url;
-      return account.relayUrlChanged();
-    },
   };
 }
 
@@ -80,6 +76,10 @@ test("developer sign-in, sign-out, and sign-in again as the same node", async (t
 test("what a relay offers, and errors a person can read", async (t) => {
   const { relay } = await startTestRelay(t, { allowedLogins: ["ana"] });
   const bb = bbAccount(t);
+  await assert.rejects(bb.account.setRelay("http://127.0.0.1:1"), /no relay answering/);
+  assert.equal(bb.account.status().relayUrl, null, "an address that does not answer is not kept");
+  const known = await bb.account.setRelay(`${relay.url}/`);
+  assert.deepEqual([known.relayUrl, known.devSignInAvailable, known.githubSignInAvailable, known.signedIn], [relay.url, true, false, false]);
   await assert.rejects(bb.account.signInStart(relay.url), /does not offer GitHub sign-in/);
   assert.equal(bb.account.status().devSignInAvailable, true);
   await assert.rejects(bb.account.signInDev(relay.url, "mallory"), /not on this relay's list/);
@@ -134,9 +134,9 @@ test("the token stays with its relay when the address changes", async (t) => {
   const other = (await startTestRelay(t)).relay;
   const bb = bbAccount(t);
   await bb.account.signInDev(relay.url, "ana");
-  await bb.setUrl(other.url);
+  await bb.account.setRelay(other.url);
   assert.deepEqual([bb.account.status().signedIn, bb.client()], [false, null]);
-  await bb.setUrl(relay.url);
+  await bb.account.setRelay(relay.url);
   assert.equal(bb.account.status().signedIn, true);
   await until(() => bb.account.status().connected, "the connection to come back");
 });
@@ -151,7 +151,6 @@ test("the service stops at once, connected or not", async (t) => {
   assert.ok(Date.now() - from < 1_500);
 
   const second = bbAccount(t);
-  await second.setUrl("http://127.0.0.1:1");
   second.abort.abort();
   await second.ran;
 });

@@ -4,7 +4,8 @@ import {
 } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { AccountSettings } from "./app/AccountSettings";
-import { HostOfflineBanner } from "./app/HostOfflineBanner";
+import { AgentQuestion } from "./app/AgentQuestion";
+import { ReadOnlyBanner } from "./app/ReadOnlyBanner";
 import { HomeInvites, useInviteBadge } from "./app/Invites";
 import { LinkSync } from "./app/LinkSync";
 import { MessageAuthor } from "./app/MessageAuthor";
@@ -66,15 +67,17 @@ export default definePluginApp((app) => {
     },
   });
 
+  // The id is QUESTION_RENDERER_ID in src/guest/mirror.ts.
+  app.slots.pendingInteraction({ id: "question", component: AgentQuestion });
   app.slots.experimental_messageMetadata({
     id: "author",
     placement: "above",
     component: MessageAuthor,
   });
   app.composer.customize({
-    id: "host-offline",
+    id: "read-only",
     scopes: ["thread"],
-    banners: [{ id: "banner", component: HostOfflineBanner }],
+    banners: [{ id: "banner", component: ReadOnlyBanner }],
   });
   app.slots.experimental_threadRowMetadata({
     id: "people",

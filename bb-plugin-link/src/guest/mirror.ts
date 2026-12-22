@@ -12,12 +12,15 @@ import type { BbPluginApi, experimental_PluginServerBridgeHost } from "@get-bb/p
 import type { InteractionPayload, InteractionResolution, ThreadDelta } from "../bb-types.ts";
 import {
   CHANNEL_PROTOCOL,
+  FILE_PART_BYTES,
   hostMessageSchema,
   parseChannelId,
+  type HistoryMessage,
   type HostMessage,
   type MirrorMessage,
   type Person,
   type WireInteraction,
+  type WireRow,
   type WireUserRow,
 } from "../protocol/channel.ts";
 import { createPoked, errorText } from "../serial.ts";
@@ -28,6 +31,12 @@ import { createMirrorModel } from "./model.ts";
 import { freshProgress, itemIdOf, outlivesTurn, rowStep, type OutputRow, type RowProgress } from "./row-deltas.ts";
 
 const ACK_MS = 15_000;
+const FILES_ACK_MS = 180_000;
+/** Without a piece of the history for this long, it is asked for again. */
+const HISTORY_MS = 30_000;
+/** The longest a plugin may wait for an answer. */
+const QUESTION_MS = 7 * 24 * 60 * 60_000;
+export const QUESTION_RENDERER_ID = "question";
 const INSERT_MS = 30_000;
 const STOP_MS = 8_000;
 const OFFLINE_GRACE_MS = 15_000;
@@ -42,7 +51,7 @@ export interface MirrorDeps {
   /** The running provider bridge's way into the local thread; null until bb created it. */
   bridgeHost(): experimental_PluginServerBridgeHost | null;
   onAuthorsChanged(threadId: string): void;
-  onHostOnlineChanged(threadId: string): void;
+  onStateChanged(threadId: string): void;
 }
 
 interface Deferred<T> {
@@ -68,6 +77,20 @@ function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T>
 }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** Rows from before the snapshot, on their way into the local thread. */
+interface Backfill {
+  /** The last row that has arrived. */
+  tail: string | null;
+  rows: WireRow[];
+  then: HistoryMessage["then"];
+}
+
+export interface TypedFile {
+  name: string;
+  mimeType: string | null;
+  bytes: Uint8Array;
+}
+
 interface RaisedRequest {
   localId: string | null;
   answeredHere: boolean;
@@ -75,6 +98,8 @@ interface RaisedRequest {
   closing: boolean;
   /** What closes the local copy when the host's outcome is unknown. */
   fallback: unknown;
+  /** Closes a detached question. */
+  close: (() => void) | null;
 }
 
 export type Mirror = ReturnType<typeof createMirror>;
@@ -90,6 +115,8 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   const inserts = new Map<string, Deferred<string>>();
   const acks = new Map<string, Deferred<void>>();
   const stops = new Map<string, Deferred<void>>();
+  /** The host's run was stopped on its side; the local turn that shows it ends like that. */
+  let stoppedThere = false;
   const raised = new Map<string, RaisedRequest>();
   let settledWaiters: Deferred<void>[] = [];
   let title = record.title;
@@ -105,6 +132,15 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   let endForced: string | null = null;
   /** The copy ended early here; what is known of the host's run says nothing until the host speaks again. */
   let frozen = false;
+  let copiedTo = record.copiedTo;
+  let backfill: Backfill | null = null;
+  let historyTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Earlier turns are still being copied; anything written now would land in the middle of them. */
+  let copying = records.size === 0;
+  /** Rows of the history that are not finished, and what the calls and turns of all of them were. */
+  const pastOpen = new Map<string, WireRow>();
+  const pastCalls = new Map<string, string>();
+  const pastEndings: HistoryMessage["endings"] = {};
 
   const ask = (message: MirrorMessage) => transport.sendFrame(channelId, message);
   const hostName = () => hostUser.name || hostUser.login;
@@ -123,6 +159,83 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     },
   });
 
+  const rowOf = (rowId: string) => pastOpen.get(rowId) ?? model.rows().get(rowId);
+
+  /* ── what came before the snapshot ── */
+
+  function setCopying(next: boolean): void {
+    if (copying === next) return;
+    copying = next;
+    deps.onStateChanged(threadId);
+  }
+
+  /** A snapshot came: are there rows between the end of the copy and its start? */
+  function startBackfill(): void {
+    const old = copiedTo === null && [...records.values()].some((row) => row.phase === "done");
+    const missing = model.more() && !old && (copiedTo === null || !model.rows().has(copiedTo));
+    backfill = missing ? { tail: copiedTo, rows: [], then: "more" } : null;
+    if (!missing) return stopHistoryTimer();
+    setCopying(true);
+    askHistory();
+  }
+  function askHistory(): void {
+    if (backfill === null) return;
+    ask({ t: "history", after: backfill.tail });
+    waitForHistory();
+  }
+  function stopHistoryTimer(): void {
+    if (historyTimer !== null) clearTimeout(historyTimer);
+    historyTimer = null;
+  }
+  function waitForHistory(): void {
+    stopHistoryTimer();
+    historyTimer = setTimeout(() => {
+      if (isHostOnline()) askHistory();
+    }, HISTORY_MS);
+    historyTimer.unref();
+  }
+  function takeHistory(message: HistoryMessage): void {
+    if (backfill === null || message.after !== backfill.tail) return;
+    backfill.rows.push(...message.rows);
+    backfill.tail = message.rows.at(-1)?.id ?? backfill.tail;
+    backfill.then = message.then;
+    Object.assign(pastEndings, message.endings);
+    if (message.then === "more") waitForHistory();
+    else stopHistoryTimer();
+    thaw();
+  }
+
+  function setCopiedTo(rowId: string): void {
+    if (rowId === copiedTo) return;
+    copiedTo = rowId;
+    store.setMirrorCopiedTo(threadId, rowId);
+  }
+
+  /** Shows the history that has arrived. False while there is more to come. */
+  async function showHistory(): Promise<boolean> {
+    const mine = backfill;
+    if (mine === null) return true;
+    for (let row = mine.rows.shift(); row !== undefined; row = mine.rows.shift()) {
+      if (row.kind === "item" && row.callId !== null) pastCalls.set(row.callId, row.id);
+      if (records.get(row.id)?.phase !== "done") {
+        pastOpen.set(row.id, row);
+        if (row.kind === "user") await showMessage(row);
+        else showOutput(row);
+        if (records.get(row.id)?.phase === "done") pastOpen.delete(row.id);
+      }
+      setCopiedTo(row.id);
+      if (disposed || frozen || backfill !== mine) return false;
+    }
+    if (mine.then === "more") return false;
+    if (mine.then === "ask") {
+      mine.then = "more";
+      askHistory();
+      return false;
+    }
+    backfill = null;
+    return true;
+  }
+
   function subscribe(): void {
     ask({ t: "subscribe", protocol: CHANNEL_PROTOCOL, ...model.position() });
   }
@@ -137,7 +250,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     const next = isHostOnline();
     if (next === online) return;
     online = next;
-    deps.onHostOnlineChanged(threadId);
+    deps.onStateChanged(threadId);
     if (offlineTimer !== null) clearTimeout(offlineTimer);
     offlineTimer = null;
     if (next) {
@@ -188,22 +301,24 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   /** `cutShort`: the host's turn goes on, only its local copy ends here. */
   function endTurn(options: { cutShort?: boolean; failed?: boolean } = {}): void {
     if (!turnOpen) return;
-    const ending = hostTurnId === null ? undefined : model.state()?.endings[hostTurnId];
-    const status = options.cutShort === true ? "interrupted" : (ending ?? (options.failed === true ? "failed" : "completed"));
+    const ending = hostTurnId === null ? undefined : (pastEndings[hostTurnId] ?? model.state()?.endings[hostTurnId]);
+    const status =
+      options.cutShort === true || stoppedThere ? "interrupted" : (ending ?? (options.failed === true ? "failed" : "completed"));
     leaveTurn(options.cutShort === true);
     emit({ kind: "turn.boundary", status });
+    stoppedThere = false;
     setTurn(false, null);
   }
 
   /** Settles what is recorded of the rows that were still open in the local turn. */
   function leaveTurn(cutShort: boolean): void {
     for (const [rowId, row] of records) {
-      if (row.phase !== "open" || outlivesTurn(model.rows().get(rowId))) continue;
+      if (row.phase !== "open" || outlivesTurn(rowOf(rowId))) continue;
       if (!cutShort) {
         markDone(rowId);
         continue;
       }
-      const shown = model.rows().get(rowId)?.kind === "text" ? (progress.get(rowId)?.sent.length ?? 0) : 0;
+      const shown = rowOf(rowId)?.kind === "text" ? (progress.get(rowId)?.sent.length ?? 0) : 0;
       progress.delete(rowId);
       setRow(rowId, { phase: "open", generation: row.generation + 1, base: row.base + shown });
     }
@@ -225,13 +340,20 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       store.setMirrorTitle(threadId, title);
       await bb.sdk.threads.update({ threadId, title }).catch(() => {});
     }
+    if (!(await showHistory())) return;
+    let unbroken = true;
+    let last: string | null = null;
     for (const row of [...model.rows().values()]) {
-      if (disposed) return;
-      const known = records.get(row.id);
-      if (known?.phase === "done") continue;
-      if (row.kind === "user") await showMessage(row);
-      else showOutput(row);
+      if (disposed || frozen || backfill !== null) return;
+      if (records.get(row.id)?.phase !== "done") {
+        if (row.kind === "user") await showMessage(row);
+        else showOutput(row);
+      }
+      unbroken &&= records.get(row.id)?.phase === "done";
+      if (unbroken) last = row.id;
     }
+    if (last !== null) setCopiedTo(last);
+    setCopying(false);
     await syncInteractions();
     // Newer state may have come in meanwhile; then another run follows and decides.
     const now = model.position();
@@ -248,6 +370,14 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     if (row.kind === "item" && row.interactionId !== null && store.localRequest(threadId, row.interactionId) !== null) {
       return markDone(row.id);
     }
+    if (row.kind === "notice" && row.level === "stopped") {
+      // bb says so itself about a run that was stopped here.
+      if (turnOpen && stops.size === 0) {
+        emit({ kind: "provider.warning", summary: row.title, vouchedTurn: true });
+        stoppedThere = true;
+      }
+      return markDone(row.id);
+    }
     const known = records.get(row.id) ?? { phase: "open" as const, generation: 0, base: 0 };
     const before = progress.get(row.id) ?? freshProgress();
     const outsideTurns = row.kind === "notice" && row.level === "warning" && row.turnId === null;
@@ -261,7 +391,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
 
   function rowOfCall(callId: string): string | null {
     for (const row of model.rows().values()) if (row.kind === "item" && row.callId === callId) return row.id;
-    return null;
+    return pastCalls.get(callId) ?? null;
   }
   function parentItemId(callId: string | null): string | null {
     const rowId = callId === null ? null : rowOfCall(callId);
@@ -376,7 +506,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     }
     emit({ kind: "provider.warning", summary: reason, vouchedTurn: true });
     endTurn({ cutShort: true });
-    raised.clear();
+    dropRequests();
   }
 
   /* ── approvals and questions ── */
@@ -387,8 +517,13 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     for (const [id, local] of raised) {
       if (state.interactions.some((entry) => entry.id === id)) continue;
       raised.delete(id);
-      if (local.answeredHere || local.localId === null) continue;
+      if (local.answeredHere) continue;
       local.closing = true;
+      if (local.close !== null) {
+        local.close();
+        continue;
+      }
+      if (local.localId === null) continue;
       const outcome = state.resolved.find((entry) => entry.id === id);
       // bb cannot withdraw a provider's request, only answer it.
       const resolution = (outcome?.resolution ?? local.fallback) as InteractionResolution;
@@ -396,7 +531,70 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
         .resolve({ threadId, interactionId: local.localId, resolution })
         .catch((error: unknown) => bb.log.warn(`could not close a request in ${threadId}: ${errorText(error)}`));
     }
-    for (const entry of state.interactions) if (!raised.has(entry.id)) await raise(entry);
+    for (const entry of state.interactions) {
+      if (raised.has(entry.id)) continue;
+      if (entry.detached === true) askDetached(entry);
+      else await raise(entry);
+    }
+  }
+
+  const sendAnswer = (interactionId: string, resolution: unknown) =>
+    ask({ t: "answer", interactionId, resolution: resolution as Record<string, unknown> });
+
+  /** A question that outlives the agent's turn: asked by this plugin, not by the provider, which may only ask in a turn. */
+  function askDetached(entry: WireInteraction): void {
+    const abort = new AbortController();
+    const local: RaisedRequest = { localId: null, answeredHere: false, closing: false, fallback: null, close: () => abort.abort() };
+    raised.set(entry.id, local);
+    // bb leaves a row of its own for this form, so the host's is not needed.
+    store.setLocalRequest(threadId, entry.id, "form");
+    const questions = (entry.payload as { questions?: { prompt?: string }[] }).questions ?? [];
+    void bb.ui
+      .requestInput(
+        {
+          threadId,
+          rendererId: QUESTION_RENDERER_ID,
+          title: questions.length === 1 ? (questions[0]?.prompt ?? "Question").slice(0, 150) || "Question" : `${questions.length} questions`,
+          payload: { questions } as never,
+          timeoutMs: QUESTION_MS,
+          presentation: { label: { pending: "Asking a question", completed: "Asked a question" }, icon: { glyph: "MessageQuestion" } },
+          describeSubmission: () => ({ title: "Answered" }),
+        },
+        { signal: abort.signal },
+      )
+      .then(
+        (result) => {
+          if (local.closing || disposed) return;
+          if (result.outcome === "submitted") {
+            // The answer would be lost; it is asked for again.
+            if (!isHostOnline()) return forgetRaised(entry.id, "answered while the host was away");
+            local.answeredHere = true;
+            return sendAnswer(entry.id, { kind: "user_answer", ...(result.value as object) });
+          }
+          // Dismissed here: it stays open for everyone else. Ended by bb: asked again.
+          if (result.reason === "user") local.answeredHere = true;
+          else forgetRaised(entry.id, result.reason);
+        },
+        (error: unknown) => {
+          if (!local.closing && !disposed) forgetRaised(entry.id, errorText(error));
+        },
+      );
+  }
+
+  /** Requests in a turn end with it. A question that outlives turns stays, unless the thread is not shared any more. */
+  function dropRequests(): void {
+    for (const [id, local] of raised) {
+      if (local.close !== null && !closed && !ended) continue;
+      raised.delete(id);
+      local.closing = true;
+      local.close?.();
+    }
+  }
+
+  function forgetRaised(interactionId: string, reason: string): void {
+    bb.log.info(`request ${interactionId} in ${threadId} ended here: ${reason}`);
+    raised.delete(interactionId);
+    setTimeout(work.poke, RETRY_MS).unref();
   }
 
   async function raise(entry: WireInteraction): Promise<void> {
@@ -404,18 +602,16 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     if (host === null) return;
     ensureTurn(null);
     const fallback = entry.payload.kind === "approval" ? { decision: "deny" } : { kind: "user_answer", answers: {} };
-    const local: RaisedRequest = { localId: null, answeredHere: false, closing: false, fallback };
+    const local: RaisedRequest = { localId: null, answeredHere: false, closing: false, fallback, close: null };
     raised.set(entry.id, local);
     const answered = (resolution: unknown) => {
       if (local.closing || disposed) return;
       local.answeredHere = true;
-      ask({ t: "answer", interactionId: entry.id, resolution: resolution as Record<string, unknown> });
+      sendAnswer(entry.id, resolution);
     };
     const ended = (reason: string) => {
       if (local.closing || disposed) return;
-      bb.log.info(`request ${entry.id} in ${threadId} ended here: ${reason}`);
-      raised.delete(entry.id);
-      setTimeout(work.poke, RETRY_MS).unref();
+      forgetRaised(entry.id, reason);
     };
 
     const earlier = store.localRequest(threadId, entry.id);
@@ -484,8 +680,13 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
           return bb.log.warn(`mirror ${threadId}: ${hostName()} runs another version of the link plugin`);
         }
         if (model.isBehind(message.epoch, message.v)) subscribe();
-        else thaw();
+        else {
+          askHistory();
+          thaw();
+        }
         return;
+      case "history":
+        return takeHistory(message);
       case "closed":
         closed = true;
         return presenceChanged();
@@ -493,7 +694,10 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       case "batch": {
         const outcome = model.apply(message);
         if (outcome === "resync") subscribe();
-        if (outcome === "applied") thaw();
+        if (outcome === "applied") {
+          if (message.t === "snapshot") startBackfill();
+          thaw();
+        }
         return;
       }
       case "message.result": {
@@ -557,7 +761,13 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       if (!next) closed = false;
       presenceChanged();
     },
-    refusal: () => (isHostOnline() ? null : offlineText()),
+    isCopying: () => copying && isHostOnline(),
+    refusal: () =>
+      !isHostOnline()
+        ? offlineText()
+        : copying
+          ? "The earlier messages of this thread are still being copied. Try again in a moment."
+          : null,
 
     /** bb handed the provider a message this plugin put into the thread. */
     received(rowId: string, requestId: string): void {
@@ -565,15 +775,16 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     },
 
     /** A message typed here. Settles once the host has it, or fails with the reason. */
-    async sendTyped(text: string, requestId: string): Promise<void> {
+    async sendTyped(text: string, requestId: string, files: readonly TypedFile[] = []): Promise<void> {
       if (!isHostOnline()) throw new Error(offlineText());
       const messageId = randomUUID();
       store.addLocalMessage({ messageId, threadId, requestId });
       const ack = deferred<void>();
       acks.set(messageId, ack);
-      ask({ t: "message", messageId, text });
+      const fileIds = files.map((file) => sendFile(file));
+      ask({ t: "message", messageId, text, ...(fileIds.length === 0 ? {} : { files: fileIds }) });
       try {
-        await within(ack.promise, ACK_MS, `${hostName()}'s bb did not answer. Your message may not have been sent.`);
+        await within(ack.promise, files.length === 0 ? ACK_MS : FILES_ACK_MS, `${hostName()}'s bb did not answer. Your message may not have been sent.`);
         // Its row may have arrived first.
         if (store.localMessage(messageId)?.state === "sending") store.setLocalMessage(messageId, "accepted");
       } catch (error) {
@@ -588,7 +799,11 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
 
     /** The local person pressed Stop: stops the host's run and waits for its last rows. */
     async stop(): Promise<void> {
-      if (!isHostOnline()) return cut();
+      // While history is copied the local thread looks busy, but the host's need not be.
+      if (!isHostOnline() || (copying && model.state()?.status !== "running")) {
+        cut();
+        return work.poke();
+      }
       const requestId = randomUUID();
       const answer = deferred<void>();
       stops.set(requestId, answer);
@@ -610,15 +825,27 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       disposed = true;
       work.stop();
       if (offlineTimer !== null) clearTimeout(offlineTimer);
+      stopHistoryTimer();
       for (const ack of acks.values()) ack.reject(new Error("bb is closing"));
     },
   };
+
+  function sendFile({ name, mimeType, bytes }: TypedFile): string {
+    const fileId = randomUUID();
+    let at = 0;
+    do {
+      const base64 = Buffer.from(bytes.subarray(at, at + FILE_PART_BYTES)).toString("base64");
+      ask({ t: "file", fileId, name: name.slice(0, 500) || "file", mimeType, sizeBytes: bytes.length, base64 });
+      at += FILE_PART_BYTES;
+    } while (at < bytes.length);
+    return fileId;
+  }
 
   /** Whatever is still open here ends now, whether or not the host agreed. */
   function cut(): void {
     if (turnOpen) endTurn({ cutShort: true });
     frozen = !isHostOnline();
-    raised.clear();
+    dropRequests();
     for (const message of store.waitingLocalMessages(threadId)) store.setLocalMessage(message.messageId, "shown");
   }
 }

@@ -47,6 +47,10 @@ export interface SharesDeps {
   projectName(projectId: string): Promise<string>;
   sectionFor(owner: LinkPerson, projectName: string): Promise<string>;
   projects: ProjectSide;
+  /** Removes sections that no longer hold a thread. */
+  tidySections(): Promise<void>;
+  /** The sidebar sections that hold other people's threads. */
+  sections(): string[];
   setNodes(nodes: readonly RelayNode[]): void;
   me(): LinkPerson | null;
   publish(event: LinkChangedEvent): void;
@@ -226,6 +230,7 @@ export function createShares(deps: SharesDeps) {
         if (orphan && share.owner.id === me?.id && isDeserted(share)) await deleteShare(client, share.id);
       }
       store.save(shares.values(), channels.values());
+      await deps.tidySections().catch((error: unknown) => failures.push(error));
       if (failures.length > 0) throw failures[0];
     });
     publish({ scope: "threads" });
@@ -405,11 +410,29 @@ export function createShares(deps: SharesDeps) {
     };
   }
 
+  function mirrorState(mirror: ReturnType<ThreadLinks["guest"]["mirrors"]>[number]): ThreadLinkState {
+    const { threadId, channelId, hostUser, hostOnline, ended, copying } = mirror;
+    const known = ended ? null : stateOf(threadId, channelId, "mirror", hostOnline);
+    // Not shared any more, or signed out: all that is left is whose thread it was.
+    const state = known ?? {
+      threadId,
+      role: "mirror" as const,
+      shareId: "",
+      shareKind: "thread" as const,
+      host: hostUser,
+      people: [hostUser],
+      pending: [],
+      hostOnline: false,
+      canManage: false,
+    };
+    return { ...state, ...(ended ? { ended } : {}), ...(copying ? { copying } : {}) };
+  }
+
   function linked(): ThreadLinkState[] {
     return [
       ...links.host.sharing().map(({ threadId, channelId }) => stateOf(threadId, channelId, "host", true)),
       ...links.guest.mirrors().map((mirror) =>
-        mirror.ended ? null : stateOf(mirror.threadId, mirror.channelId, "mirror", mirror.hostOnline),
+        mirrorState(mirror),
       ),
     ].filter((state) => state !== null);
   }
@@ -453,6 +476,9 @@ export function createShares(deps: SharesDeps) {
     attach,
     mirrorDeleted,
     linked,
+    sections: deps.sections,
+    /** A thread left one of the sections. */
+    tidy: work.poke,
 
     async threadState(threadId: string) {
       const reason = await refusal(threadId);

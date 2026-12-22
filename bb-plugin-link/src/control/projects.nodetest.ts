@@ -147,6 +147,8 @@ async function start(t: TestContext, relay: TestRelay, login: string, on: Disk, 
   const shares: Shares = createShares({
     links: on.plane.links,
     store,
+    tidySections: async () => {},
+    sections: () => [],
     async localThread(threadId) {
       const thread = on.threads.get(threadId);
       if (thread !== undefined) return { title: thread.title, projectId: thread.projectId, ordinary: thread.mirror !== true };

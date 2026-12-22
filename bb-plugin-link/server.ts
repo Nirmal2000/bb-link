@@ -6,13 +6,7 @@ import { registerLinkRpc } from "./src/control/rpc.ts";
 import { registerFixtureRpc } from "./src/rpc-fixture.ts";
 
 export default async function plugin(bb: BbPluginApi) {
-  const settings = bb.settings.define({
-    relayUrl: {
-      type: "string",
-      label: "Relay address",
-      description: "The relay you and the people you share with sign in to.",
-      default: "",
-    },
+  bb.settings.define({
     sidebarPeople: {
       type: "select",
       label: "People in the sidebar",
@@ -28,11 +22,7 @@ export default async function plugin(bb: BbPluginApi) {
     return;
   }
 
-  const control = createControl(bb, {
-    initial: (await settings.get()).relayUrl,
-    save: (relayUrl) => settings.experimental_set({ relayUrl }),
-  });
-  settings.onChange(({ relayUrl }) => control.relayUrlChanged(relayUrl));
+  const control = await createControl(bb);
   registerLinkRpc(bb, control);
   registerLinkCli(bb, control);
   bb.background.service("connection", { start: (signal) => control.run(signal) });

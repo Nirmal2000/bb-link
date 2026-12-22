@@ -18,6 +18,7 @@ const accountSchema = z.object({
     .object({ userCode: z.string(), verificationUri: z.string() })
     .nullable(),
   devSignInAvailable: z.boolean(),
+  githubSignInAvailable: z.boolean(),
   signInError: z.string().nullable().optional(),
 });
 const threadStateSchema = z.object({
@@ -30,6 +31,8 @@ const threadStateSchema = z.object({
   pending: z.array(personSchema),
   hostOnline: z.boolean(),
   canManage: z.boolean(),
+  ended: z.boolean().optional(),
+  copying: z.boolean().optional(),
 });
 const inviteSchema = z.object({
   shareId: z.string(),
@@ -53,6 +56,10 @@ const projectStateSchema = z.object({
 
 export const linkRpcContract = defineRpcContract({
   "account.status": { input: none, output: accountSchema },
+  "account.setRelay": {
+    input: z.object({ relayUrl: z.string() }),
+    output: accountSchema,
+  },
   "account.signInDev": {
     input: z.object({
       relayUrl: z.string(),
@@ -72,7 +79,7 @@ export const linkRpcContract = defineRpcContract({
   },
   "threads.linked": {
     input: none,
-    output: z.object({ threads: z.array(threadStateSchema) }),
+    output: z.object({ threads: z.array(threadStateSchema), sections: z.array(z.string()).optional() }),
   },
   "threads.state": {
     input: z.object({ threadId: z.string() }),

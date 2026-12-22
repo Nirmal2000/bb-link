@@ -90,6 +90,7 @@ export function registerFixtureRpc(bb: BbPluginApi): void {
     me: ME,
     pendingSignIn: null,
     devSignInAvailable: true,
+    githubSignInAvailable: true,
   };
   let threads: Map<string, ThreadLinkState> | null = null;
   let projects: Map<string, ProjectLinkState> | null = null;
@@ -228,6 +229,7 @@ export function registerFixtureRpc(bb: BbPluginApi): void {
 
   bb.rpc.register(linkRpcContract, {
     "account.status": () => account,
+    "account.setRelay": ({ relayUrl }) => setAccount({ ...account, relayUrl }),
     "account.signInDev": ({ relayUrl, login, name }) =>
       setAccount({
         ...account,

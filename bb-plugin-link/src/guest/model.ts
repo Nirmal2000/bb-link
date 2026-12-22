@@ -6,6 +6,7 @@ export function createMirrorModel() {
   let v = 0;
   let rows = new Map<string, WireRow>();
   let state: ChannelState | null = null;
+  let more = false;
   let parts: SnapshotMessage[] = [];
 
   return {
@@ -14,6 +15,8 @@ export function createMirrorModel() {
     rows: () => rows,
     /** Null until the first snapshot is complete. */
     state: () => state,
+    /** The host's thread has rows before `rows()`. */
+    more: () => more,
 
     /** `resync`: something was missed, ask the host again. */
     apply(message: SnapshotMessage | BatchMessage): "applied" | "waiting" | "resync" | "known" {
@@ -27,6 +30,7 @@ export function createMirrorModel() {
         if (parts.length < message.parts) return "waiting";
         rows = new Map(parts.flatMap((part) => part.rows).map((row) => [row.id, row]));
         state = message.state;
+        more = message.more;
         epoch = message.epoch;
         v = message.v;
         parts = [];

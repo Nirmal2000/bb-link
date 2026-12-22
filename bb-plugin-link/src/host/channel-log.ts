@@ -48,6 +48,8 @@ export function createChannelLog(epoch: string) {
         slid.set(id, entry);
       }
       rows = new Map([...slid, ...next]);
+      // The state names the endings of the window's turns; those of turns that slid out stay known.
+      nextState = { ...nextState, endings: { ...state?.endings, ...nextState.endings } };
       const json = JSON.stringify(nextState);
       const stateChanged = json !== stateJson;
       state = nextState;
@@ -69,17 +71,9 @@ export function createChannelLog(epoch: string) {
       return batches.slice(from + 1 - first.v);
     },
 
-    snapshot(): SnapshotMessage[] {
-      const parts: WireRow[][] = [[]];
-      let size = 0;
-      for (const { row, json } of rows.values()) {
-        if (size + json.length > SNAPSHOT_PART_CHARS && size > 0) {
-          parts.push([]);
-          size = 0;
-        }
-        parts[parts.length - 1]?.push(row);
-        size += json.length;
-      }
+    /** `more`: the thread has rows before these. */
+    snapshot(more = false): SnapshotMessage[] {
+      const parts = splitRows([...rows.values()]);
       return parts.map((part, index) => ({
         t: "snapshot",
         protocol: CHANNEL_PROTOCOL,
@@ -89,11 +83,27 @@ export function createChannelLog(epoch: string) {
         parts: parts.length,
         rows: part,
         state: index === parts.length - 1 ? state : null,
+        more,
       }));
     },
   };
 }
 export type ChannelLog = ReturnType<typeof createChannelLog>;
+
+/** Splits rows so that each part's JSON stays near `SNAPSHOT_PART_CHARS`. At least one part. */
+export function splitRows(rows: readonly { row: WireRow; json: string }[]): WireRow[][] {
+  const parts: WireRow[][] = [[]];
+  let size = 0;
+  for (const { row, json } of rows) {
+    if (size + json.length > SNAPSHOT_PART_CHARS && size > 0) {
+      parts.push([]);
+      size = 0;
+    }
+    parts[parts.length - 1]?.push(row);
+    size += json.length;
+  }
+  return parts;
+}
 
 /** The added text when that is all that changed in the row. */
 function appendOf(before: WireRow, after: WireRow): BatchMessage["appends"][number] | null {

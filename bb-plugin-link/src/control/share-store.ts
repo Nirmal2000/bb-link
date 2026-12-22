@@ -44,8 +44,18 @@ export function createShareStore(db: BetterSqlite3.Database) {
 
     section: (ownerId: string, projectName: string) =>
       get("SELECT section_id FROM sections WHERE owner_id = ? AND project_name = ?", ownerId, projectName)?.section_id ?? null,
-    setSection: (ownerId: string, projectName: string, sectionId: string) =>
-      run("INSERT OR REPLACE INTO sections (owner_id, project_name, section_id) VALUES (?, ?, ?)", ownerId, projectName, sectionId),
+    /** `made`: this plugin made the section, so it may also remove it. */
+    setSection: (ownerId: string, projectName: string, sectionId: string, made: boolean) =>
+      run(
+        "INSERT OR REPLACE INTO sections (owner_id, project_name, section_id, made) VALUES (?, ?, ?, ?)",
+        ownerId,
+        projectName,
+        sectionId,
+        made ? 1 : 0,
+      ),
+    sectionIds: () => all("SELECT DISTINCT section_id FROM sections").map((row) => row.section_id!),
+    madeSections: () => all("SELECT DISTINCT section_id FROM sections WHERE made = 1").map((row) => row.section_id!),
+    removeSection: (sectionId: string) => run("DELETE FROM sections WHERE section_id = ?", sectionId),
     /** Whose shared threads a section holds; null for a section the person made. */
     sectionOwner: (sectionId: string) => get("SELECT owner_id FROM sections WHERE section_id = ?", sectionId)?.owner_id ?? null,
 

@@ -210,6 +210,8 @@ export function control(me: Person, options: { db?: Database.Database; plane?: R
     projectName: async () => "storefront",
     sectionFor: async (owner, projectName) => `${projectName}/${owner.login}`,
     projects: { threads: async () => null, projectOf: () => null, sharedName: () => null, relayChanged() {} },
+    tidySections: async () => {},
+    sections: () => [],
     setNodes: (list) => void nodes.push(...list),
     me: () => signedIn.user,
     publish: (event) => void published.push(event.scope),

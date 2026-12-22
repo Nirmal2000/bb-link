@@ -39,6 +39,8 @@ export interface MirrorRecord {
   hostTurnId: string | null;
   /** Not shared with this bb any more; the thread stays as a readable copy. */
   ended: boolean;
+  /** The last host row up to which the copy is complete; null for none, or for a copy made before this was kept. */
+  copiedTo: string | null;
 }
 
 /**
@@ -91,6 +93,7 @@ function mirror(row: Row): MirrorRecord {
     turnOpen: row.turn_open === 1,
     hostTurnId: row.host_turn_id as string | null,
     ended: row.ended === 1,
+    copiedTo: row.copied_to as string | null,
   };
 }
 
@@ -220,6 +223,9 @@ export function createThreadStore(db: BetterSqlite3.Database) {
     },
     setMirrorTitle(threadId: string, title: string): void {
       run("UPDATE mirrors SET title = ? WHERE thread_id = ?", title, threadId);
+    },
+    setMirrorCopiedTo(threadId: string, rowId: string): void {
+      run("UPDATE mirrors SET copied_to = ? WHERE thread_id = ?", rowId, threadId);
     },
     setMirrorEnded(threadId: string, ended: boolean): void {
       run("UPDATE mirrors SET ended = ? WHERE thread_id = ?", ended ? 1 : 0, threadId);

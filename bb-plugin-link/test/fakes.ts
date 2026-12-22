@@ -78,6 +78,7 @@ export function fakeLocalThread(threadId: string) {
   let turnOpen = false;
   let seq = 0;
   let onRequest: (input: any[], requestId: string) => Promise<void> | void = () => {};
+  const forms: { args: any; signal: AbortSignal; settle(result: unknown): void }[] = [];
   const interactions: { id: string; payload: any; status: string; resolution: unknown; resolve(value: unknown): void }[] = [];
 
   function emit(id: string, deltas: readonly ThreadDelta[]): void {
@@ -167,6 +168,7 @@ export function fakeLocalThread(threadId: string) {
     shown,
     host,
     interactions,
+    forms,
     queued,
     onRequest(handler: typeof onRequest) {
       onRequest = handler;
@@ -175,7 +177,15 @@ export function fakeLocalThread(threadId: string) {
     type: (text: string) => request([{ type: "text", text }]),
     request,
     turnOpen: () => turnOpen,
-    bb: { sdk, log: { info() {}, warn: (message: string) => console.log("WARN", message), error() {}, debug() {} } } as unknown as BbPluginApi,
+    bb: {
+      ui: {
+        requestInput: (args: any, { signal }: { signal: AbortSignal }) =>
+          new Promise((resolve) => {
+            forms.push({ args, signal, settle: resolve });
+            signal.addEventListener("abort", () => resolve({ outcome: "cancelled", reason: "aborted" }));
+          }),
+      },
+      sdk, log: { info() {}, warn: (message: string) => console.log("WARN", message), error() {}, debug() {} } } as unknown as BbPluginApi,
     texts: () => shown.filter((entry) => entry.kind !== "turn-end").map((entry) => `${entry.kind}: ${entry.text}`),
   };
 }
