@@ -22,11 +22,12 @@ export interface ThreadLinks {
   dispose(): void;
 }
 
-/** `db` must have had `THREAD_MIGRATIONS` applied. Call inside the plugin factory: it registers the provider. */
+/** `db` must have had `MIGRATIONS` applied. Call inside the plugin factory: it registers the provider. */
 export function createThreadLinks(args: {
   bb: BbPluginApi;
   db: BetterSqlite3.Database;
   transport: LinkTransport;
+  onMirrorDeleted(channelId: string): void;
 }): ThreadLinks {
   const { bb, transport } = args;
   const store = createThreadStore(args.db);
@@ -38,6 +39,7 @@ export function createThreadLinks(args: {
     store,
     transport,
     onAuthorsChanged,
+    onMirrorDeleted: args.onMirrorDeleted,
     onHostOnlineChanged: (threadId) => publish({ scope: "threads", threadId }),
   });
   return {

@@ -41,7 +41,9 @@ const hello = (extra: object = {}) => ({
 
 test("healthz, unknown paths and malformed bodies", async (t) => {
   const { relay } = await startTestRelay(t);
-  assert.deepEqual(await (await fetch(`${relay.url}/healthz`)).json(), { ok: true, protocolVersion: PROTOCOL_VERSION });
+  assert.deepEqual(await (await fetch(`${relay.url}/healthz`)).json(), {
+    ok: true, protocolVersion: PROTOCOL_VERSION, auth: { dev: true, github: false },
+  });
   assert.equal((await fetch(`${relay.url}/nope`)).status, 404);
   assert.equal((await post(relay.url, "/auth/dev", "{")).status, 400);
   assert.equal((await post(relay.url, "/auth/dev", { login: "no spaces" })).status, 400);

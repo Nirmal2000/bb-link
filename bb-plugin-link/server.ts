@@ -1,14 +1,18 @@
 /** Backend entry of the Link plugin. */
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { readDevConfig, registerDevCli } from "./src/dev/cli.ts";
-import { createHubTransport } from "./src/dev/hub-transport.ts";
+import { registerLinkCli } from "./src/control/cli.ts";
+import { createControl } from "./src/control/index.ts";
+import { registerLinkRpc } from "./src/control/rpc.ts";
 import { registerFixtureRpc } from "./src/rpc-fixture.ts";
-import { THREAD_MIGRATIONS } from "./src/state/thread-store.ts";
-import { createThreadLinks } from "./src/threads.ts";
-import type { LinkTransport } from "./src/transport.ts";
 
 export default async function plugin(bb: BbPluginApi) {
-  bb.settings.define({
+  const settings = bb.settings.define({
+    relayUrl: {
+      type: "string",
+      label: "Relay address",
+      description: "The relay you and the people you share with sign in to.",
+      default: "",
+    },
     sidebarPeople: {
       type: "select",
       label: "People in the sidebar",
@@ -24,35 +28,13 @@ export default async function plugin(bb: BbPluginApi) {
     return;
   }
 
-  const db = bb.storage.database();
-  bb.storage.migrate(db, THREAD_MIGRATIONS);
-
-  // The relay client takes this place; until then only the dev hub connects.
-  const dev = await readDevConfig(bb);
-  const hub = dev === undefined || dev === null ? null : createHubTransport(dev);
-  const transport: LinkTransport = hub ?? offlineTransport();
-
-  const links = createThreadLinks({ bb, db, transport });
-  registerDevCli(bb, links, transport);
-  bb.onDispose(() => links.dispose());
-
-  bb.background.service("connection", {
-    async start(signal) {
-      links.start();
-      if (hub !== null) await hub.run(signal);
-    },
+  const control = createControl(bb, {
+    initial: (await settings.get()).relayUrl,
+    save: (relayUrl) => settings.experimental_set({ relayUrl }),
   });
-}
-
-function offlineTransport(): LinkTransport {
-  const never = () => () => {};
-  return {
-    self: () => null,
-    connected: () => false,
-    isNodeOnline: () => false,
-    sendFrame() {},
-    onFrame: never,
-    onPresence: never,
-    onConnection: never,
-  };
+  settings.onChange(({ relayUrl }) => control.relayUrlChanged(relayUrl));
+  registerLinkRpc(bb, control);
+  registerLinkCli(bb, control);
+  bb.background.service("connection", { start: (signal) => control.run(signal) });
+  bb.onDispose(() => control.dispose());
 }

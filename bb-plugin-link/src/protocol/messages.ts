@@ -71,7 +71,9 @@ export interface RelayInvite {
  * POST /auth/dev            { login, name? }              -> { token, user }   only when the relay runs with RELAY_AUTH=dev
  * POST /auth/github/start   {}                            -> { handle, userCode, verificationUri, intervalSeconds, expiresAt }
  * POST /auth/github/poll    { handle }                    -> { status: "pending" } | { status: "done", token, user } | { status: "expired" | "denied" }
- * GET  /healthz                                           -> { ok: true, protocolVersion }
+ * POST /auth/signout        {} with the Bearer token      -> {}   revokes the token and closes its connections
+ * GET  /healthz                                           -> { ok: true, protocolVersion, auth: { dev, github } }
+ * Failures answer 4xx/5xx with { error: string }. 403: the login is not on the relay's allow-list.
  * WebSocket: GET /ws with header  Authorization: Bearer <token>
  */
 

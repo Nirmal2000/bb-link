@@ -25,6 +25,8 @@ export interface GuestDeps {
   transport: LinkTransport;
   onAuthorsChanged(threadId: string): void;
   onHostOnlineChanged(threadId: string): void;
+  /** The local person deleted a mirror that was still being shared with them. */
+  onMirrorDeleted(channelId: string): void;
 }
 
 export interface MirrorOptions {
@@ -37,11 +39,16 @@ export interface MirrorOptions {
 }
 
 export interface GuestSide {
-  /** Creates the local thread for a channel and starts filling it. Returns the thread's id; the same one when called again. */
+  /**
+   * Creates the local thread for a channel and starts filling it. Returns the thread's id; the same one when
+   * called again. An ended mirror of the channel is taken up again where it is.
+   */
   createMirror(channel: string, options: MirrorOptions): Promise<string>;
+  /** The thread is not shared with this bb any more: keeps it as a readable copy whose sends are refused. */
+  endMirror(threadId: string): void;
   /** Forgets the mirror. The local thread stays, readable, unless `deleteThread`. */
   removeMirror(threadId: string, options?: { deleteThread?: boolean }): Promise<void>;
-  mirrors(): { threadId: string; channelId: string; hostUser: Person; title: string; projectName: string; hostOnline: boolean }[];
+  mirrors(): { threadId: string; channelId: string; hostUser: Person; title: string; projectName: string; hostOnline: boolean; ended: boolean }[];
   isHostOnline(threadId: string): boolean;
   /** Authors of the messages in a mirror that the local person did not write, by local message sequence. */
   authors(threadId: string): Record<string, Person>;
@@ -88,7 +95,11 @@ export function createGuest(deps: GuestDeps): GuestSide {
     transport.onConnection(() => {
       for (const mirror of mirrors.values()) mirror.presenceChanged();
     }),
-    bb.events.on("thread.deleted", ({ thread }) => forget(thread.id)),
+    bb.events.on("thread.deleted", ({ thread }) => {
+      const record = store.mirror(thread.id);
+      forget(thread.id);
+      if (record !== null && !record.ended) deps.onMirrorDeleted(record.channelId);
+    }),
     // Refusing here keeps the text in the message box; refusing in the provider would lose it.
     bb.experimental_hooks.on("message.dispatch", (context) => {
       const mirror = mirrors.get(context.thread.id);
@@ -182,13 +193,26 @@ export function createGuest(deps: GuestDeps): GuestSide {
     return thread.id;
   }
 
+  async function resumeOrCreate(channel: string, options: MirrorOptions): Promise<string> {
+    const existing = store.mirrors().find((mirror) => mirror.channelId === channel);
+    if (existing === undefined) return create(channel, options);
+    const { threadId } = existing;
+    if (existing.ended) {
+      store.setMirrorEnded(threadId, false);
+      open(threadId)?.setEnded(false);
+    }
+    return threadId;
+  }
+
   return {
     createMirror(channel, options) {
-      const existing = store.mirrors().find((mirror) => mirror.channelId === channel);
-      if (existing !== undefined) return Promise.resolve(existing.threadId);
-      const pending = creating.get(channel) ?? create(channel, options).finally(() => creating.delete(channel));
+      const pending = creating.get(channel) ?? resumeOrCreate(channel, options).finally(() => creating.delete(channel));
       creating.set(channel, pending);
       return pending;
+    },
+    endMirror(threadId) {
+      store.setMirrorEnded(threadId, true);
+      mirrors.get(threadId)?.setEnded(true);
     },
     async removeMirror(threadId, options = {}) {
       forget(threadId);
@@ -197,12 +221,13 @@ export function createGuest(deps: GuestDeps): GuestSide {
       }
     },
     mirrors: () =>
-      store.mirrors().map(({ threadId, channelId, hostUser, title, projectName }) => ({
+      store.mirrors().map(({ threadId, channelId, hostUser, title, projectName, ended }) => ({
         threadId,
         channelId,
         hostUser,
         title,
         projectName,
+        ended,
         hostOnline: mirrors.get(threadId)?.isHostOnline() ?? false,
       })),
     isHostOnline: (threadId) => mirrors.get(threadId)?.isHostOnline() ?? false,

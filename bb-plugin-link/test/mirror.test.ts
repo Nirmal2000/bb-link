@@ -262,3 +262,20 @@ test("a rewritten live text waits for its final version; a cut one continues und
   const rest = rowStep(row("abcdef", false), { generation: 1, base: 3 }, freshProgress(), null);
   assert.deepEqual(rest.deltas.at(-1), { kind: "item.textClose", key: { providerItemId: "a~1" }, channel: "agentMessage", text: "def" });
 });
+
+test("an ended mirror refuses messages and takes nothing in, until it is taken up again", async () => {
+  const { local, host, mirror, link } = setup();
+  host([userRow("u1", "one")]);
+  await until(() => local.texts().length === 1, "the first row is shown");
+  mirror.setEnded(true);
+  assert.match(mirror.refusal() ?? "", /^Ana is not sharing this thread with you any more/);
+  host([userRow("u1", "one"), userRow("u2", "two")]);
+  await tick(30);
+  assert.deepEqual(local.texts(), ["user: one"]);
+
+  const asked = link.ofType("subscribe").length;
+  mirror.setEnded(false);
+  assert.equal(mirror.refusal(), null);
+  assert.equal(link.ofType("subscribe").length, asked + 1);
+  mirror.dispose();
+});
