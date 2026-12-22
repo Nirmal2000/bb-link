@@ -1,6 +1,6 @@
 # Join bb-link
 
-Three steps. You need a GitHub account and access to this repository.
+Three steps. You need a GitHub account.
 
 ## 1. Install bb
 
@@ -31,12 +31,9 @@ itself. Then tell the person who invited you your GitHub username.
 That is all. Threads and projects shared with you appear in your sidebar. The
 first share from a new person waits on your home page until you accept it.
 
-## If something fails
+## If a shared project does not clone
 
-- **The install cannot read the repository.** It is private. Ask its owner to
-  add you, accept the invite on GitHub, then run `gh auth login` and
-  `gh auth setup-git` once on your machine.
-- **A shared project does not clone.** Your machine needs git access to that
+-  Your machine needs git access to that
   project's repository without a password prompt. For GitHub, `gh auth login`
   and `gh auth setup-git` do it. Then run `bb link project-retry <project-id>`.
 
