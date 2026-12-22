@@ -7,7 +7,7 @@ import { join } from "node:path";
 import type { PublishResult } from "../host-contract.ts";
 import { git, gitLine, repoRoot, splitNul, tryGit } from "./git.ts";
 import { listSecretFiles, readSecretValues } from "./secret-files.ts";
-import { currentBranch, defaultBranch, fetchBranch, remoteName } from "./setup-tree.ts";
+import { askDefaultBranch, currentBranch, fetchBranch, remoteName } from "./setup-tree.ts";
 
 const PUSH_ATTEMPTS = 3;
 
@@ -33,7 +33,7 @@ async function publish(
   const cwd = root;
   const env = { GIT_INDEX_FILE: index, ...(await identity(root)) };
   const remote = await remoteName(root);
-  const branch = await defaultBranch(root, remote);
+  const branch = await askDefaultBranch(root, remote);
   const result = (
     outcome: PublishResult["outcome"],
     detail: string,

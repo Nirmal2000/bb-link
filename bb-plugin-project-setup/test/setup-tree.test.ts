@@ -160,6 +160,19 @@ test("a remote that moved on is picked up; a conflict is reported", async () => 
   assert.equal(sh(remote, "show", "main:setup/setup.sh"), "fixed");
 });
 
+test("a default branch that is not main is found, also without origin/HEAD", async () => {
+  const { remote, clone } = withRemote(SETUP);
+  sh(remote, "branch", "-m", "main", "trunk");
+  sh(remote, "symbolic-ref", "HEAD", "refs/heads/trunk");
+  const root = clone();
+  sh(root, "symbolic-ref", "-d", "refs/remotes/origin/HEAD");
+  write(root, "setup/setup.sh", "fixed\n");
+  const result = await publishSetup(root, "Fix");
+  assert.deepEqual([result.outcome, result.defaultBranch], ["pushed", "trunk"]);
+  assert.equal(sh(remote, "show", "trunk:setup/setup.sh"), "fixed");
+  assert.equal((await readNotes(root)).source, "origin/trunk");
+});
+
 test("no remote, or a refused push, leaves the commit local and says so", async () => {
   const alone = repo(SETUP);
   write(alone, "setup/setup.sh", "fixed\n");

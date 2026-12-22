@@ -1,21 +1,21 @@
-Keep a todo list beside the work it belongs to, in the sidebar and in
-your agent threads.
+Set up a project once, and an agent can repeat it on every other machine.
 
 ## What you get
 
-- An **Example todos** page in the left sidebar that adds, completes, and
-  removes todos.
-- A `bb project-setup` command that does the same from a terminal.
-- Live updates, so a change made in one place reaches every open page at once.
+- A **Project setup** page with each project, each machine and its status.
+- **Prepare project** has an agent study a project where it works and write down
+  how to set it up.
+- **Set up on this machine** clones the project if needed and has an agent
+  install what is missing until the project builds and runs.
+- **Re-check** tests a machine again without an agent.
 
-## How it works
+## When it needs you
 
-The todos live in this plugin's own storage on the BB server, one list per
-installation. Nothing leaves the machine, and the plugin needs no account, API
-key, or external service.
+The agent installs tools and fixes problems itself. A sign-in, a licence prompt
+or a missing secret file shows up as a step with exact instructions. Do it, press
+**I've done this**, and the agent continues.
 
-## For agents
+## What it stores
 
-The bundled skill tells an agent to read the list with `bb project-setup list`, add
-one todo at a time with `bb project-setup add`, and close finished work with
-`bb project-setup done`.
+The instructions live in a `setup/` folder in your repository. Secret files are
+listed there by path only; their contents are never stored or shown.

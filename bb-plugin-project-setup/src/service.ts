@@ -259,10 +259,22 @@ export function createSetupService(
     const key = keyOf(projectId, hostId);
     const active = checks.get(key);
     if (active !== undefined) return active;
-    const run = runCheck(projectId, hostId).finally(() => {
-      checks.delete(key);
-      if (!stopped) changed(projectId);
-    });
+    const run = runCheck(projectId, hostId)
+      .catch((error: unknown) => {
+        // verify.sh could not even be started, so there is no output to show.
+        if (!stopped && store.get(projectId, hostId).state !== "running") {
+          update(projectId, hostId, {
+            state: "failed",
+            lastCheck: null,
+            failure: errorText(error),
+          });
+        }
+        throw error;
+      })
+      .finally(() => {
+        checks.delete(key);
+        if (!stopped) changed(projectId);
+      });
     checks.set(key, run);
     changed(projectId);
     return run;
@@ -594,6 +606,12 @@ export function createSetupService(
         .catch(() => null);
       if (thread === null || thread.archivedAt !== null) onThreadGone(record.threadId);
       else if (thread.status === "error") failed(record, "The setup thread failed");
+      else if (thread.status === "idle") {
+        // Its idle event fired while the plugin was off.
+        await onThreadIdle(record.threadId).catch((error: unknown) =>
+          bb.log.warn(`could not resume a setup run: ${errorText(error)}`),
+        );
+      }
     }
   }
 

@@ -270,6 +270,38 @@ test("an agent that stops without a result is reminded once, then failed", async
   await t.harness.lifecycle.dispose();
 });
 
+test("a run whose thread went idle while the plugin was off is picked up", async () => {
+  const t = await start();
+  await t.rpc("v1.prepareProject", t.target("one"));
+  await t.until("one", (m) => m.threadId !== null);
+  t.threads.set("t1", { archivedAt: null, status: "idle" });
+  const service = t.harness.behavior.runService("reconcile");
+  for (let i = 0; i < 100 && t.sent().length === 0; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.match(t.sent()[0]!, /without reporting/u);
+  service.controller.abort();
+  await t.harness.lifecycle.dispose();
+});
+
+test("a worktree is compared with what was verified on its machine", async () => {
+  const t = await start();
+  await t.rpc("v1.recheck", t.target("one"));
+  await t.until("one", (m) => m.status === "ready");
+  const worktree = `${t.first}-feature`;
+  sh(t.first, "worktree", "add", "-q", "-b", "feature", worktree);
+  const status = () =>
+    t.rpc("v1.checkoutStatus", { ...t.target("one"), path: worktree }) as Promise<{
+      status: string;
+    }>;
+  assert.equal((await status()).status, "ready");
+  write(worktree, "setup/setup.sh", "needs redis\n");
+  sh(worktree, "commit", "-qam", "feature setup");
+  assert.equal((await status()).status, "setup changed");
+  assert.equal((await t.machine("one")).status, "ready", "the main checkout did not change");
+  await t.harness.lifecycle.dispose();
+});
+
 test("other threads cannot report, and other callers cannot read secrets", async () => {
   const t = await start();
   const stranger = await t.cli("elsewhere", "ready");

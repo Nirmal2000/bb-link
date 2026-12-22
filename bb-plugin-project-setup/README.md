@@ -1,165 +1,123 @@
 # bb-plugin-project-setup
 
-A BB plugin that keeps a todo list. It shows every surface a plugin can own:
+Makes a project that works on one machine work on another. An agent does the
+work and asks a person only when it needs one.
 
-- `server.ts` — the backend: a todo store in `bb.storage.kv`, RPC methods
-  for the page, a `bb project-setup` CLI command, a setting, and a realtime signal
-  that keeps every open page current.
-- `app.tsx` — the frontend: an **Example todos** page in the left sidebar
-  (`app.slots.navPanel`) built from the vendored components.
-- `skills/example-todos/SKILL.md` — a skill that tells agents how to keep the list
-  with `bb project-setup`. BB imports it into agent threads automatically.
-- `PLUGIN_OVERVIEW.md` — the store listing text: a longer version of
-  `bb.description` that the plugin detail page shows under it. See
-  [Store listing](#store-listing).
+## The `setup/` folder in a repo
 
-Try it: install the plugin, open **Example todos** in the sidebar, then run
-`bb project-setup add "Ship it"` in a terminal. The page updates at once.
+Committed, and follows the branch like any other code.
 
-## UI components
+| File | Format |
+| --- | --- |
+| `setup/setup.sh` | Bash script, run as `bash setup/setup.sh` from anywhere in the repo. Installs toolchains and dependencies and generates code. Safe to run twice, never prompts, exits non-zero on failure. |
+| `setup/verify.sh` | Bash script, run from the repo root with stdin closed. A build plus a smoke check. Exit code 0 means "this machine is ready"; anything else means it is not. Prints `missing secret file: <path>` when one is absent. Never prints a secret value. Stopped after 30 minutes. |
+| `setup/SETUP.md` | Markdown for the agent: requirements, order, pitfalls, and a "What failed before" list with each fix. Always read from the default branch. |
+| `setup/secrets.txt` | Untracked files the project needs. One `.gitignore` pattern per line, relative to the repo root; `#` starts a comment and `!` excludes. Paths only. A leading slash (`/.env`) names one exact file. |
 
-`components/ui/` is vendored source you own (the shadcn model): edit the
-files freely — they never update out from under you. Add more from the BB
-component registry (the full shadcn set, version-matched to your BB install
-via the pinned ref in `components.json`):
+A project counts as prepared when `setup.sh` and `verify.sh` exist.
 
+**Setup version**: `git rev-parse HEAD:setup`, the hash of the `setup/` tree.
+With uncommitted changes under `setup/` it is `dirty-<hash of the files>`
+instead, so an edited checkout never passes for the committed version.
+
+## Status
+
+One per project and machine: `not set up`, `setting up`, `needs you`, `ready`,
+`failed`, `setup changed`. It is display only and never stops a thread.
+`needs you` means a reported step is open. `setup changed` means the checkout's
+setup version differs from the one verified.
+
+`v1.checkoutStatus` answers the same question for another folder of the project
+on that machine, such as a worktree.
+
+## For agents
+
+`skills/project-setup/SKILL.md` has the procedure and the rules. Agents report
+with `bb project-setup`: `progress`, `block`, `missing-secret`, `clear`,
+`publish`, `ready`, `failed`. `bb project-setup --help` lists everything.
+
+- `ready` runs `verify.sh` itself and refuses while `setup/` is uncommitted.
+- `publish` builds its commit in a temporary index on top of the remote's
+  default branch, so it cannot contain a file outside `setup/`. It refuses when
+  `setup/` contains a value from a secret file. With no remote, or a refused
+  push, the commit stays local and the command says so.
+
+Setup threads run with `permissionMode: "full"`. The plugin settings
+`providerId` and `model` choose the agent.
+
+## Calling it from another plugin
+
+`bb.sdk.plugins.callRpc` calls another plugin's RPC handlers. Schemas are in
+`src/rpc-contract.ts`.
+
+```ts
+await bb.sdk.plugins.callRpc({
+  pluginId: "project-setup",
+  method: "v1.setUpMachine",
+  input: { projectId, hostId, clone: { gitRemoteUrl } },
+  outputSchema: rpcContract["v1.setUpMachine"].output,
+});
 ```
-npx shadcn add @bb/select @bb/table
-```
 
-Run `npm install` once before `bb plugin build` — the vendored components'
-npm deps bundle into your dist. React, and BB-shimmed packages like the
-radix portal primitives and `sonner` (`import { toast } from "sonner"`
-reaches BB's own toaster), are provided by the BB app at runtime and never
-bundled. Every shimmed package is declared in `devDependencies` at the
-host's version so those imports typecheck; keep them there (never in
-`dependencies`, which would bundle a second copy), and `bb plugin types`
-repins declared packages alongside the SDK; unused packages may be removed. Ship `dist/` (npm tarball or committed for
-git installs) so people installing your plugin never need npm.
+| Function | Method and input | Result |
+| --- | --- | --- |
+| `prepareProject(projectId, hostId)` | `v1.prepareProject` `{ projectId, hostId }` | `{ started: true }` |
+| `setUpMachine(projectId, hostId, { clone? })` | `v1.setUpMachine` `{ projectId, hostId, clone?: { gitRemoteUrl } }` | `{ started: true }` |
+| `recheck(projectId, hostId)` | `v1.recheck` `{ projectId, hostId }` | `{ started: true }` |
+| `getStatus(projectId)` | `v1.getStatus` `{ projectId }` | The project with every machine's status and open steps |
+| | `v1.listStatuses` `null` | `{ projects }` |
+| | `v1.checkoutStatus` `{ projectId, hostId, path }` | `{ status, version, verifiedVersion }` |
+| | `v1.stepDone` `{ stepId }` | `{ ok: true }` |
 
-## Manifest
+The first three start work and return at once: a plugin call gives up after
+75 seconds and setup takes longer. Read the result with `v1.getStatus`; the
+plugin publishes the realtime signal `status-changed` with `{ projectId }`
+after each change. Without `clone`, `setUpMachine` clones the project's own
+git remote. A second call while an agent is working does nothing.
 
-`package.json` is the plugin manifest. Notable fields:
+### Secret files
 
-- `bb.server` — backend entry (required).
-- `bb.app` — frontend entry. Delete it, `app.tsx`, `components/`,
-  `hooks/`, and `lib/` for a headless plugin.
-- `bb.skills` — skill roots; omitted here, so BB reads `skills/`. Each
-  directory with a `SKILL.md` is one skill, named after the directory.
-- `bb.name` and `bb.description` — required human-facing identity.
-- `keywords` and `bbMarketplace` — the public marketplace listing; see
-  [Publish](#publish). BB ignores both when it loads the plugin.
-- `bb.branding` — required; declare `icon` as a BB icon name or a
-  plugin-relative compact SVG, or declare `logo.light` (with optional
-  `logo.dark`). Logo assets must be relative `.svg`, `.png`, or
-  `.webp` files.
-- `engines.bb` — supported bb app version range.
-- `engines.bbPluginSdk` — the lowest plugin SDK you need (scaffold:
-  `>=0.6.255`). BB reads this as a floor, not a ceiling: a later
-  SDK in the same major still loads your plugin.
-- `dependencies` — every package your source imports that BB does not provide.
-  `bb plugin build` inlines them into `dist/`, and git installs resolve this
-  list alone, so a build-required package here rather than in
-  `devDependencies` is what keeps your plugin installable. `devDependencies`
-  is for types and tooling only (BB shims React, the portal primitives, and
-  `@get-bb/plugin-sdk` at runtime — never bundle them).
+Only the plugin with id `link` may call these; every other caller gets
+`forbidden` (`SECRET_CALLERS` in `server.ts`). bb verifies the caller.
 
-Run `bb plugin build` before publishing git/npm installs. It writes
-`dist/server.js` + `server.meta.json` and `app.js` / `app.css` /
-`app.meta.json`. Each `*.meta.json` stamps SDK major/version,
-`artifactFormatVersion`, `pluginId`, `pluginVersion`, and
-`builtWith` so managed installs can verify the artifacts. `app.meta.json`
-also lists `runtimeSlots`, the shimmed host modules the bundle imports.
+| Method and input | Result |
+| --- | --- |
+| `v1.secrets.list` `{ projectId, hostId }` | `{ files, skipped, missing, tracked }`: paths, sizes and modes |
+| `v1.secrets.hash` `{ projectId, hostId }` | `{ hash }`, the same hash `pack` returns |
+| `v1.secrets.requests` `{ projectId }` | `{ requests: [{ hostId, path }] }`: files agents reported missing |
+| `v1.secrets.pack` `{ projectId, hostId }` | `{ bundleBase64, hash }` |
+| `v1.secrets.unpack` `{ projectId, hostId, bundleBase64 }` | `{ files: [{ path, action }] }` |
 
-## Store listing
+- `unpack` also clears the requests its files answer and tells the waiting
+  agent to continue.
+- The bundle is plaintext. The caller must seal it before it leaves the server.
+- It goes from the machine to the server over bb's machine connection, and
+  between two plugins over bb's local HTTP API.
+- Never included: files git tracks, symbolic links, anything in `setup/`.
+- Refused on unpack: absolute paths, `..`, `.git`, `setup/`, symbolic links on
+  the way, a path git tracks. All entries are checked before the first write.
+- Limits: 500 files, 64 MB.
 
-Two texts describe the plugin in the store. `bb.description` in package.json
-is the one-sentence hook on every browse card and the lead paragraph on the
-detail page; keep it under about 140 characters. `PLUGIN_OVERVIEW.md` is the
-same claim at length, shown in an Overview section under that paragraph.
-Rewrite the scaffold's copy for your plugin, and update it whenever
-`bb.description` changes, so the two never disagree.
+Bundle layout: `BBSECRETS1\n`, a big-endian uint32 header length, a JSON header
+`{ version: 1, files: [{ path, size, mode }] }`, then each file's bytes in
+order. The hash is the SHA-256 of the whole bundle. The same paths, modes and
+bytes always give the same hash.
 
-The public marketplace reads this file from your release. Keep it under 4000
-characters (aim for 700 to 1800) and use headings, paragraphs, emphasis, code,
-blockquotes, lists, thematic breaks, and absolute https links only — raw HTML,
-images, tables, footnotes, and task lists are rejected. Do not open with a
-`#` title or repeat `bb.description` verbatim; the page shows both
-directly above.
+## `.bb-env-setup.sh`
 
-## Publish
+bb runs it before the first thread in a checkout that bb cloned, and that
+thread does not start when the script fails. The agent has to be able to start
+there to repair it, so after cloning such a repo the plugin registers the folder
+again as an ordinary one, in which bb does not run the script.
 
-Listing on the public marketplace is self-service, and listings are not
-reviewed by BB:
-
-1. Set `bbMarketplace.category` in package.json to a marketplace category
-   (`bb plugin publish --check` lists them). It is optional but
-   recommended: without one, people browsing by category miss the plugin.
-   Optionally add
-   `secondaryCategories` (up to 3) and `screenshots` (up to 6 relative
-   PNG, JPEG, or WebP paths, at least 1200 px wide and at most 2 MiB each).
-   Other `keywords` become search tags.
-2. Run `bb plugin publish --check`. It checks everything the marketplace
-   checks and prints the exact next steps. It never pushes or publishes.
-3. GitHub: give the public repository the `bb-plugin` topic, then push a
-   release tag such as `v0.1.0` (the `v` is required). npm: keep
-   `bb-plugin` in `keywords` and run `npm publish`.
-
-The listing appears within about 30 minutes. To update it, release a new
-version the same way.
-
-## Install
-
-From this directory (`bb plugin new` already ran the install; a fresh clone
-needs it):
+## Development
 
 ```
 npm install
+npm run typecheck
+npm test
 bb plugin install .
 ```
 
-After editing sources, reload:
-
-```
-bb plugin reload project-setup
-```
-
-Or let `bb plugin dev` rebuild and reload on every save.
-
-## Configure
-
-```
-bb plugin config project-setup
-bb plugin config project-setup set showDone false
-bb plugin reload project-setup
-```
-
-## Types & API reference
-
-The plugin API ships as the npm package `@get-bb/plugin-sdk`, pinned to an
-exact version in `devDependencies` (`0.6.255` — the SDK of the BB
-that scaffolded this plugin). After `npm install`, the full surface is on disk
-at:
-
-```
-node_modules/@get-bb/plugin-sdk/bundled-types/bb-plugin-sdk.d.ts      # backend
-node_modules/@get-bb/plugin-sdk/bundled-types/bb-plugin-sdk-app.d.ts  # frontend
-```
-
-Your editor and `tsc` resolve `@get-bb/plugin-sdk` there through ordinary node
-resolution — no path mapping. These are readable declarations: open them for an
-exact signature.
-
-The SDK surface grows with every BB release, so the pin has to track the BB you
-actually run:
-
-```
-bb plugin types          # sync this plugin's SDK surface to the running BB
-bb plugin types --check  # CI: fail when it does not match
-```
-
-Ask BB to write plugins for you: the `bb-plugin-authoring` skill documents
-the whole surface with examples.
-
-Confused by the API, or need something the types don't explain? Clone the BB
-repo and read the source: <https://github.com/get-bb/bb>.
+`host.ts` and `src/host/` run on each machine; `server.ts` and the rest of
+`src/` run in the bb server; `app.tsx` and `app/` are the screen.
