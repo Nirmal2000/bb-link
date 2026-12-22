@@ -5,6 +5,13 @@ const MAX_FLOWS = 10_000;
 
 export type Fetch = (url: string, init: { method?: string; headers: Record<string, string>; body?: string }) => Promise<Response>;
 
+/** Where GitHub is. Another address is for GitHub Enterprise Server and for tests. */
+export interface GitHubUrls {
+  web: string;
+  api: string;
+}
+const GITHUB: GitHubUrls = { web: "https://github.com", api: "https://api.github.com" };
+
 interface Flow {
   deviceCode: string;
   intervalMs: number;
@@ -20,17 +27,19 @@ export type PollOutcome = { status: "pending" | "expired" | "denied" } | { statu
 export class GitHubSignIn {
   readonly #clientId: string;
   readonly #fetch: Fetch;
+  readonly #urls: GitHubUrls;
   readonly #flows = new Map<string, Flow>();
 
-  constructor(clientId: string, fetch: Fetch = globalThis.fetch) {
+  constructor(clientId: string, fetch: Fetch = globalThis.fetch, urls: Partial<GitHubUrls> = {}) {
     this.#clientId = clientId;
     this.#fetch = fetch;
+    this.#urls = { ...GITHUB, ...urls };
   }
 
   async start() {
     for (const [handle, flow] of this.#flows) if (flow.expiresAt <= Date.now()) this.#flows.delete(handle);
     if (this.#flows.size >= MAX_FLOWS) throw new Error("too many sign-ins in progress");
-    const reply = await this.#post("https://github.com/login/device/code", { client_id: this.#clientId, scope: "read:user" });
+    const reply = await this.#post(`${this.#urls.web}/login/device/code`, { client_id: this.#clientId, scope: "read:user" });
     const { device_code, user_code, verification_uri, expires_in, interval } = reply;
     if (typeof device_code !== "string" || typeof user_code !== "string" || typeof verification_uri !== "string" || typeof expires_in !== "number") {
       throw new Error("GitHub did not start the device flow");
@@ -57,7 +66,7 @@ export class GitHubSignIn {
     flow.nextPollAt = Date.now() + flow.intervalMs;
 
     if (flow.accessToken === null) {
-      const reply = await this.#post("https://github.com/login/oauth/access_token", {
+      const reply = await this.#post(`${this.#urls.web}/login/oauth/access_token`, {
         client_id: this.#clientId,
         device_code: flow.deviceCode,
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
@@ -79,7 +88,7 @@ export class GitHubSignIn {
       }
     }
 
-    const response = await this.#fetch("https://api.github.com/user", {
+    const response = await this.#fetch(`${this.#urls.api}/user`, {
       headers: {
         accept: "application/vnd.github+json",
         authorization: `Bearer ${flow.accessToken}`,

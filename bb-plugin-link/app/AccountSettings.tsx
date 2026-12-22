@@ -239,7 +239,7 @@ function SignInChoices({
       />
       {github ? (
         <SettingsListItem
-          title="Account"
+          title="GitHub"
           error={problem}
           control={
             <Button

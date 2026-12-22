@@ -32,6 +32,7 @@ curl -X POST http://127.0.0.1:48900/auth/dev -d '{"login":"alice"}'
 | `HOST` | `127.0.0.1` | Address to listen on. Keep it behind a TLS proxy; use `0.0.0.0` only on a trusted network |
 | `RELAY_DB` | `./relay.db` | SQLite file (`-wal` and `-shm` files appear next to it) |
 | `GITHUB_CLIENT_ID` | none | Turns on GitHub sign-in |
+| `GITHUB_URL`, `GITHUB_API_URL` | github.com | For GitHub Enterprise Server: `https://github.example.com` and `https://github.example.com/api/v3` |
 | `RELAY_AUTH` | none | `dev` turns on test sign-in. Cannot be combined with `GITHUB_CLIENT_ID` |
 | `RELAY_ALLOWED_LOGINS` | none | Comma-separated logins, e.g. `alice,bob`. Only they can sign in, and a person taken off the list can no longer connect after a restart. Unset or empty: anyone |
 

@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { MAX_MESSAGE_BYTES, PROTOCOL_VERSION, type RelayUser } from "../../bb-plugin-link/src/protocol/messages.ts";
-import { GitHubSignIn, type Fetch } from "./github.ts";
+import { GitHubSignIn, type Fetch, type GitHubUrls } from "./github.ts";
 import { Hub, type Connection } from "./hub.ts";
 import type { Log } from "./log.ts";
 import { Store } from "./store.ts";
@@ -20,6 +20,7 @@ export interface RelayOptions {
   devAuth?: boolean;
   /** Enables GitHub sign-in. */
   githubClientId?: string;
+  githubUrls?: Partial<GitHubUrls>;
   /** Replaces the HTTP calls to GitHub in tests. */
   githubFetch?: Fetch;
   /** Only these logins may sign in and connect. Unset: anyone. */
@@ -51,7 +52,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   }
   const store = new Store(options.dbPath);
   const hub = new Hub(store, log);
-  const github = githubClientId ? new GitHubSignIn(githubClientId, options.githubFetch) : null;
+  const github = githubClientId ? new GitHubSignIn(githubClientId, options.githubFetch, options.githubUrls) : null;
 
   const allowed = options.allowedLogins ? new Set(options.allowedLogins.map((login) => login.toLowerCase())) : null;
   const mayUse = (login: string) => allowed === null || allowed.has(login.toLowerCase());
