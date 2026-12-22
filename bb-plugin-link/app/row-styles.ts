@@ -1,5 +1,5 @@
 import type { LinkPerson } from "../src/rpc-contract";
-import { displayName, initials, personColor } from "./people";
+import { displayName, initials, personColor, pictured } from "./people";
 
 export interface RowDecoration {
   threadId: string;
@@ -9,10 +9,11 @@ export interface RowDecoration {
 
 const SIZE = 16;
 const STEP = 12;
+/** "+20" needs more room than two letters. */
+const WIDE = 22;
 const GAP = 1.5;
 /** Centres letters in the part of a circle its neighbour leaves visible. */
 const CUT_SHIFT = 1.5;
-const MAX_SHOWN = 3;
 
 function escapeXml(text: string): string {
   return text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
@@ -35,34 +36,38 @@ export function cssString(text: string): string {
 export function avatarStack(
   people: readonly LinkPerson[],
   images: ReadonlyMap<string, string>,
+  max?: number,
 ): { svg: string; width: number } {
-  const overflow = people.length > MAX_SHOWN;
-  const shown = people.slice(0, overflow ? MAX_SHOWN - 1 : MAX_SHOWN);
+  const { shown, more } = pictured(people, max);
   const circles = shown.map((person) => ({
     fill: personColor(person.id),
     text: initials(person),
     image: images.get(person.id),
+    width: SIZE,
   }));
-  if (overflow)
+  if (more > 0)
     circles.push({
       fill: "hsl(0 0% 45%)",
-      text: `+${people.length - shown.length}`,
+      text: more > 99 ? "99+" : `+${more}`,
       image: undefined,
+      width: more > 9 ? WIDE : SIZE,
     });
-  const width = SIZE + STEP * Math.max(0, circles.length - 1);
+  const width =
+    STEP * Math.max(0, circles.length - 1) + (circles.at(-1)?.width ?? SIZE);
   const radius = SIZE / 2;
   const parts = circles.map((circle, index) => {
-    const cx = radius + index * STEP;
+    const x = index * STEP;
+    const cx = x + circle.width / 2;
     const cut =
       index === 0
         ? ""
-        : `<circle cx="${cx - STEP}" cy="${radius}" r="${radius + GAP}" fill="#000"/>`;
+        : `<circle cx="${x - STEP + radius}" cy="${radius}" r="${radius + GAP}" fill="#000"/>`;
     const face = circle.image
-      ? `<image href="${escapeXml(circle.image)}" x="${cx - radius}" y="0" width="${SIZE}" height="${SIZE}" preserveAspectRatio="xMidYMid slice"/>`
-      : `<rect x="${cx - radius}" y="0" width="${SIZE}" height="${SIZE}" fill="${circle.fill}"/>` +
+      ? `<image href="${escapeXml(circle.image)}" x="${x}" y="0" width="${SIZE}" height="${SIZE}" preserveAspectRatio="xMidYMid slice"/>`
+      : `<rect x="${x}" y="0" width="${circle.width}" height="${SIZE}" fill="${circle.fill}"/>` +
         `<text x="${index === 0 ? cx : cx + CUT_SHIFT}" y="${radius}" dy=".35em" text-anchor="middle" fill="#fff" font-family="system-ui,sans-serif" font-size="6.5" font-weight="600">${escapeXml(circle.text)}</text>`;
     return (
-      `<mask id="m${index}"><circle cx="${cx}" cy="${radius}" r="${radius}" fill="#fff"/>${cut}</mask>` +
+      `<mask id="m${index}"><rect x="${x}" y="0" width="${circle.width}" height="${SIZE}" rx="${radius}" fill="#fff"/>${cut}</mask>` +
       `<g mask="url(#m${index})">${face}</g>`
     );
   });
@@ -72,19 +77,27 @@ export function avatarStack(
   };
 }
 
+const link = (threadId: string) =>
+  `a[data-sidebar-thread-id=${cssString(threadId)}]`;
 /** The part of a thread row that holds its link and title. */
-const main = (threadId: string) =>
-  `span:has(> a[data-sidebar-thread-id=${cssString(threadId)}])`;
-const TRAILING = "[data-sidebar-thread-trailing]";
+const main = (threadId: string) => `span:has(> ${link(threadId)})`;
+const ROW = ".bb-sidebar-hover-actions-row";
+/** When bb shows a row's hover actions (theme.css, .bb-sidebar-hover-actions). */
+const ACTIONS_SHOWN = `:hover, :has(:focus-visible), :has([data-sidebar-hover-actions-open="true"])`;
+/** bb hides a row's right end while the row is renamed or customized. */
+const AT_REST = ":has(~ [data-sidebar-thread-trailing]:not(.hidden))";
 
 const STATIC_RULES = [
-  // Hover actions grow over the avatars' place, as they do over the status.
-  `@media (hover: hover) { .bb-sidebar-hover-actions-row:is(:hover, :has(:focus-visible), :has([data-sidebar-hover-actions-open="true"])) ${TRAILING}::before { display: none !important; } }`,
   // The home page draws a section's heading even when the section is empty.
   `section:has([data-link-empty-section]) { display: none; }`,
   `[data-promptbox-shell]:has([data-link-host-offline]) [data-promptbox] { opacity: 0.5; }`,
   `[data-promptbox-shell]:has([data-link-host-offline]) [data-promptbox-submit-group] { pointer-events: none; }`,
 ];
+
+const stackStyle = (...args: Parameters<typeof avatarStack>) => {
+  const { svg, width } = avatarStack(...args);
+  return `width: ${width}px; background-image: url("data:image/svg+xml,${encodeURIComponent(svg)}");`;
+};
 
 export function buildRowStyles(
   rows: readonly RowDecoration[],
@@ -93,13 +106,24 @@ export function buildRowStyles(
 ): string {
   const rules = [...STATIC_RULES];
   for (const row of rows) {
-    const trailing = `${main(row.threadId)} ~ ${TRAILING}`;
     if (showAvatars && row.people.length > 0) {
-      const { svg, width } = avatarStack(row.people, images);
       const label = `Shared with ${row.people.map(displayName).join(", ")}`;
+      // The element after the link is the title line; the avatars end it.
+      const avatars = `${main(row.threadId)}${AT_REST} > ${link(row.threadId)} + span::after`;
       rules.push(
-        `${trailing}::before { content: ""; content: "" / ${cssString(label)}; flex: none; width: ${width}px; height: ${SIZE}px; background: url("data:image/svg+xml,${encodeURIComponent(svg)}") center / contain no-repeat;${row.offline ? " opacity: 0.5; filter: grayscale(1);" : ""} }`,
+        `${avatars} { content: ""; content: "" / ${cssString(label)}; pointer-events: none; flex: none; margin-left: auto; height: ${SIZE}px; background: center / contain no-repeat; ${stackStyle(row.people, images)}${row.offline ? " filter: grayscale(1);" : ""} }`,
+        // Keep the room bb gives its hover actions on hover, so the avatars
+        // stay put, and stay reachable, when the actions appear. A very narrow
+        // row keeps room for one action only, so its title does not vanish.
+        `@media (hover: hover) { ${ROW}:not(${ACTIONS_SHOWN}) .bb-sidebar-hover-actions-inset:has(> ${link(row.threadId)}) { padding-right: min(var(--bb-sidebar-hover-actions-inset, 0px), max(1.875rem, 100% - 150px)); } }`,
+        `${main(row.threadId)} { container: link-row / inline-size; }`,
+        `@container link-row (max-width: 56px) { ${avatars} { display: none; } }`,
       );
+      // "+1" is no shorter than the second picture.
+      if (row.people.length > 2)
+        rules.push(
+          `@container link-row (max-width: 155px) { ${avatars} { ${stackStyle(row.people, images, 1)} } }`,
+        );
     }
     if (row.offline) rules.push(`${main(row.threadId)} { opacity: 0.5; }`);
   }

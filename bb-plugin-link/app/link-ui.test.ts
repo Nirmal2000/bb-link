@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginContentScriptContext } from "@get-bb/plugin-sdk";
 import type { LinkPerson, ThreadLinkState } from "../src/rpc-contract";
 import { AuthorBook } from "./author-book";
-import { initials, otherPeople } from "./people";
+import { everyone, initials, otherPeople, pictured } from "./people";
 import { avatarStack, buildRowStyles, cssString } from "./row-styles";
 import { shareMenuAction } from "./share-menu";
 import { mountSidebarScript } from "./sidebar-script";
@@ -60,6 +60,26 @@ describe("people", () => {
     expect(otherPeople([me, ada], me)).toEqual([ada]);
     expect(otherPeople([me, ada], null)).toEqual([me, ada]);
   });
+  it("pictures four people and counts the rest", () => {
+    const people = Array.from({ length: 24 }, (_, i) => person(`p${i}`));
+    const ids = (count: number) => {
+      const { shown, more } = pictured(people.slice(0, count));
+      return [shown.map(({ id }) => id).join(), more];
+    };
+    expect(ids(0)).toEqual(["", 0]);
+    expect(ids(2)).toEqual(["p0,p1", 0]);
+    expect(ids(4)).toEqual(["p0,p1,p2,p3", 0]);
+    expect(ids(5)).toEqual(["p0,p1,p2,p3", 1]);
+    expect(ids(24)).toEqual(["p0,p1,p2,p3", 20]);
+    expect(pictured(people, 1)).toEqual({ shown: [people[0]], more: 23 });
+  });
+  it("lists everyone once, host first, then in the given order", () => {
+    const list = (host: LinkPerson, people: LinkPerson[]) =>
+      everyone({ host, people }).map(({ id }) => id);
+    expect(list(ada, [ada, me, tom])).toEqual(["ada", "me", "tom"]);
+    expect(list(ada, [tom, me, ada, tom])).toEqual(["ada", "tom", "me"]);
+    expect(list(ada, [me])).toEqual(["ada", "me"]);
+  });
 });
 
 describe("row styles", () => {
@@ -75,19 +95,36 @@ describe("row styles", () => {
     expect(css).not.toContain(`x"]`);
     expect(cssString(`a"b`)).toBe(`"a\\22 b"`);
   });
-  it("produces well-formed SVG and caps it at three circles", () => {
-    const parse = (svg: string) =>
-      new DOMParser().parseFromString(svg, "image/svg+xml").documentElement;
-    const many = [ada, tom, priya, person("l", "<&\"'")];
-    const three = parse(avatarStack(many.slice(1), new Map()).svg);
-    expect(three.nodeName).toBe("svg");
-    expect(Array.from(three.querySelectorAll("text")).map((t) => t.textContent)).toEqual(
-      ["TB", "PS", "<"],
-    );
-    const four = parse(avatarStack(many, new Map()).svg);
-    expect(Array.from(four.querySelectorAll("text")).map((t) => t.textContent)).toEqual(
-      ["AM", "TB", "+2"],
-    );
+  it("produces well-formed SVG with four people and a count", () => {
+    const texts = (people: LinkPerson[]) => {
+      const root = new DOMParser().parseFromString(
+        avatarStack(people, new Map()).svg,
+        "image/svg+xml",
+      ).documentElement;
+      expect(root.nodeName).toBe("svg");
+      return Array.from(root.querySelectorAll("text")).map(
+        (text) => text.textContent,
+      );
+    };
+    const four = [ada, tom, priya, person("l", "<&\"'")];
+    expect(texts(four)).toEqual(["AM", "TB", "PS", "<"]);
+    expect(texts([...four, me])).toEqual(["AM", "TB", "PS", "<", "+1"]);
+    const crowd = Array.from({ length: 200 }, (_, i) => person(`p${i}`));
+    expect(texts(crowd).at(-1)).toBe("99+");
+  });
+  it("has a one-picture form for narrow rows", () => {
+    const narrowRule = (people: LinkPerson[]) =>
+      buildRowStyles(
+        [{ threadId: "thr_1", people, offline: false }],
+        new Map(),
+        true,
+      )
+        .split("\n")
+        .find((rule) => rule.includes("155px"));
+    expect(narrowRule([ada, tom])).toBeUndefined();
+    const narrow = narrowRule([ada, tom, priya])!;
+    expect(decodeURIComponent(narrow)).toContain(">+2</text>");
+    expect(decodeURIComponent(narrow)).not.toContain(">TB</text>");
   });
   it("dims offline rows even when avatars are off", () => {
     const row = { threadId: "thr_1", people: [ada], offline: true };

@@ -24,6 +24,30 @@ export function otherPeople(
   return people.filter((person) => person.id !== me?.id);
 }
 
+/** Everyone on the thread, once each, with the host at the top. */
+export function everyone(
+  state: Pick<ThreadLinkState, "host" | "people">,
+): LinkPerson[] {
+  const byId = new Map([[state.host.id, state.host]]);
+  for (const person of state.people)
+    if (!byId.has(person.id)) byId.set(person.id, person);
+  return [...byId.values()];
+}
+
+const MAX_PICTURES = 4;
+
+/** Who gets a picture on the row, and how many the "+N" stands for. */
+export function pictured(
+  people: readonly LinkPerson[],
+  max = MAX_PICTURES,
+): {
+  shown: LinkPerson[];
+  more: number;
+} {
+  const shown = people.slice(0, max);
+  return { shown, more: people.length - shown.length };
+}
+
 export function firstName(person: LinkPerson): string {
   return person.name.trim().split(/\s+/)[0] || person.login;
 }

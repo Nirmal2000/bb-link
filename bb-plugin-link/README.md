@@ -1,165 +1,65 @@
-# bb-plugin-link
+# Link
 
-A BB plugin that keeps a todo list. It shows every surface a plugin can own:
+A bb plugin for sharing threads and projects between separate bb installs.
+Each person runs their own unmodified bb with this plugin and signs in to the
+same relay (`../relay`). The product and protocol are described in
+[`../SPEC.md`](../SPEC.md); this file covers the plugin.
 
-- `server.ts` — the backend: a todo store in `bb.storage.kv`, RPC methods
-  for the page, a `bb link` CLI command, a setting, and a realtime signal
-  that keeps every open page current.
-- `app.tsx` — the frontend: an **Example todos** page in the left sidebar
-  (`app.slots.navPanel`) built from the vendored components.
-- `skills/example-todos/SKILL.md` — a skill that tells agents how to keep the list
-  with `bb link`. BB imports it into agent threads automatically.
-- `PLUGIN_OVERVIEW.md` — the store listing text: a longer version of
-  `bb.description` that the plugin detail page shows under it. See
-  [Store listing](#store-listing).
+Status: the app half is complete against the RPC contract. The server half is
+still being built. It can host and mirror threads over the development hub, but
+sign-in, invites and project sharing are not connected to a relay yet. Until
+then, use the canned data below to see the whole interface.
 
-Try it: install the plugin, open **Example todos** in the sidebar, then run
-`bb link add "Ship it"` in a terminal. The page updates at once.
+## What it adds to bb
 
-## UI components
+- **Share thread** in a thread's menu: people shared with before, and a dialog
+  to add someone.
+- **People on thread rows**: up to four pictures at the right of the row, then
+  "+N"; a row too narrow for them shows one picture and "+N". You are not
+  pictured. Hover the pictures, or step to the row with Tab, to list everyone
+  on the thread, host first. Ten people show at a time and the rest scroll
+  (Page Up and Page Down from the keyboard). Escape closes the list.
+- **Author names** above messages written by other people.
+- **Offline host**: the row dims and the message box is locked, with a line
+  saying why.
+- **Sharing** page, invites on the home page, and a **Share project** command.
 
-`components/ui/` is vendored source you own (the shadcn model): edit the
-files freely — they never update out from under you. Add more from the BB
-component registry (the full shadcn set, version-matched to your BB install
-via the pinned ref in `components.json`):
+## Settings
+
+In Settings → Plugins → Link:
+
+- **Account**: the relay address, sign-in and sign-out.
+- **People in the sidebar** (`sidebarPeople`): `right` (default) puts the
+  pictures at the right of the row; `line` puts pictures and first names under
+  the title, which needs Organize → Rows → Metadata turned on in the sidebar.
 
 ```
-npx shadcn add @bb/select @bb/table
+bb plugin config link set sidebarPeople line
 ```
 
-Run `npm install` once before `bb plugin build` — the vendored components'
-npm deps bundle into your dist. React, and BB-shimmed packages like the
-radix portal primitives and `sonner` (`import { toast } from "sonner"`
-reaches BB's own toaster), are provided by the BB app at runtime and never
-bundled. Every shimmed package is declared in `devDependencies` at the
-host's version so those imports typecheck; keep them there (never in
-`dependencies`, which would bundle a second copy), and `bb plugin types`
-repins declared packages alongside the SDK; unused packages may be removed. Ship `dist/` (npm tarball or committed for
-git installs) so people installing your plugin never need npm.
+## Layout
 
-## Manifest
+- `server.ts`, `src/`: the server half. `src/rpc-contract.ts` is the contract
+  between the halves.
+- `app.tsx`, `app/`: the browser half.
+- `components/ui/`, `hooks/`, `lib/`: components vendored from bb's registry.
 
-`package.json` is the plugin manifest. Notable fields:
+bb has no slot at the right of a thread row, so `app/row-styles.ts` draws the
+pictures with CSS on bb's own row markup and `app/RowPeopleCard.tsx` finds them
+by position. After a bb update, check the selectors in `app/row-styles.ts` and
+`app/row-pictures.ts` first.
 
-- `bb.server` — backend entry (required).
-- `bb.app` — frontend entry. Delete it, `app.tsx`, `components/`,
-  `hooks/`, and `lib/` for a headless plugin.
-- `bb.skills` — skill roots; omitted here, so BB reads `skills/`. Each
-  directory with a `SKILL.md` is one skill, named after the directory.
-- `bb.name` and `bb.description` — required human-facing identity.
-- `keywords` and `bbMarketplace` — the public marketplace listing; see
-  [Publish](#publish). BB ignores both when it loads the plugin.
-- `bb.branding` — required; declare `icon` as a BB icon name or a
-  plugin-relative compact SVG, or declare `logo.light` (with optional
-  `logo.dark`). Logo assets must be relative `.svg`, `.png`, or
-  `.webp` files.
-- `engines.bb` — supported bb app version range.
-- `engines.bbPluginSdk` — the lowest plugin SDK you need (scaffold:
-  `>=0.6.255`). BB reads this as a floor, not a ceiling: a later
-  SDK in the same major still loads your plugin.
-- `dependencies` — every package your source imports that BB does not provide.
-  `bb plugin build` inlines them into `dist/`, and git installs resolve this
-  list alone, so a build-required package here rather than in
-  `devDependencies` is what keeps your plugin installable. `devDependencies`
-  is for types and tooling only (BB shims React, the portal primitives, and
-  `@get-bb/plugin-sdk` at runtime — never bundle them).
-
-Run `bb plugin build` before publishing git/npm installs. It writes
-`dist/server.js` + `server.meta.json` and `app.js` / `app.css` /
-`app.meta.json`. Each `*.meta.json` stamps SDK major/version,
-`artifactFormatVersion`, `pluginId`, `pluginVersion`, and
-`builtWith` so managed installs can verify the artifacts. `app.meta.json`
-also lists `runtimeSlots`, the shimmed host modules the bundle imports.
-
-## Store listing
-
-Two texts describe the plugin in the store. `bb.description` in package.json
-is the one-sentence hook on every browse card and the lead paragraph on the
-detail page; keep it under about 140 characters. `PLUGIN_OVERVIEW.md` is the
-same claim at length, shown in an Overview section under that paragraph.
-Rewrite the scaffold's copy for your plugin, and update it whenever
-`bb.description` changes, so the two never disagree.
-
-The public marketplace reads this file from your release. Keep it under 4000
-characters (aim for 700 to 1800) and use headings, paragraphs, emphasis, code,
-blockquotes, lists, thematic breaks, and absolute https links only — raw HTML,
-images, tables, footnotes, and task lists are rejected. Do not open with a
-`#` title or repeat `bb.description` verbatim; the page shows both
-directly above.
-
-## Publish
-
-Listing on the public marketplace is self-service, and listings are not
-reviewed by BB:
-
-1. Set `bbMarketplace.category` in package.json to a marketplace category
-   (`bb plugin publish --check` lists them). It is optional but
-   recommended: without one, people browsing by category miss the plugin.
-   Optionally add
-   `secondaryCategories` (up to 3) and `screenshots` (up to 6 relative
-   PNG, JPEG, or WebP paths, at least 1200 px wide and at most 2 MiB each).
-   Other `keywords` become search tags.
-2. Run `bb plugin publish --check`. It checks everything the marketplace
-   checks and prints the exact next steps. It never pushes or publishes.
-3. GitHub: give the public repository the `bb-plugin` topic, then push a
-   release tag such as `v0.1.0` (the `v` is required). npm: keep
-   `bb-plugin` in `keywords` and run `npm publish`.
-
-The listing appears within about 30 minutes. To update it, release a new
-version the same way.
-
-## Install
-
-From this directory (`bb plugin new` already ran the install; a fresh clone
-needs it):
+## Develop
 
 ```
 npm install
+npm run typecheck
+npm test
 bb plugin install .
+bb plugin reload link   # after a change
 ```
 
-After editing sources, reload:
-
-```
-bb plugin reload link
-```
-
-Or let `bb plugin dev` rebuild and reload on every save.
-
-## Configure
-
-```
-bb plugin config link
-bb plugin config link set showDone false
-bb plugin reload link
-```
-
-## Types & API reference
-
-The plugin API ships as the npm package `@get-bb/plugin-sdk`, pinned to an
-exact version in `devDependencies` (`0.6.255` — the SDK of the BB
-that scaffolded this plugin). After `npm install`, the full surface is on disk
-at:
-
-```
-node_modules/@get-bb/plugin-sdk/bundled-types/bb-plugin-sdk.d.ts      # backend
-node_modules/@get-bb/plugin-sdk/bundled-types/bb-plugin-sdk-app.d.ts  # frontend
-```
-
-Your editor and `tsc` resolve `@get-bb/plugin-sdk` there through ordinary node
-resolution — no path mapping. These are readable declarations: open them for an
-exact signature.
-
-The SDK surface grows with every BB release, so the pin has to track the BB you
-actually run:
-
-```
-bb plugin types          # sync this plugin's SDK surface to the running BB
-bb plugin types --check  # CI: fail when it does not match
-```
-
-Ask BB to write plugins for you: the `bb-plugin-authoring` skill documents
-the whole surface with examples.
-
-Confused by the API, or need something the types don't explain? Clone the BB
-repo and read the source: <https://github.com/get-bb/bb>.
+Start bb with `LINK_FIXTURES=1` to replace the server half with canned data
+(`src/rpc-fixture.ts`). It attaches to threads and projects by title: "Fix
+checkout totals" has 3 people, "Plan the launch" 6, "Migrate the data
+warehouse" 25, and "Import old invoices" has an offline host.

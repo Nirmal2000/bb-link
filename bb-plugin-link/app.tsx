@@ -8,6 +8,7 @@ import { HostOfflineBanner } from "./app/HostOfflineBanner";
 import { HomeInvites, useInviteBadge } from "./app/Invites";
 import { LinkSync } from "./app/LinkSync";
 import { MessageAuthor } from "./app/MessageAuthor";
+import { RowPeopleCard } from "./app/RowPeopleCard";
 import { RowPeople, useRowPeopleData } from "./app/RowPeople";
 import { SharingPage } from "./app/SharingPage";
 import { displayName } from "./app/people";
@@ -25,6 +26,10 @@ const failed = (cause: unknown) =>
 
 export default definePluginApp((app) => {
   app.slots.experimental_appOverlay({ id: "sync", component: LinkSync });
+  app.slots.experimental_appOverlay({
+    id: "row-people",
+    component: RowPeopleCard,
+  });
   app.contentScripts.register({ id: "sidebar", mount: mountSidebarScript });
 
   app.slots.experimental_threadAction({
