@@ -41,6 +41,14 @@ Sharing a project
 - Members create threads on their **own** machines. Such a thread is a normal
   thread in their bb and is shared with the other members automatically.
 - Only the person who shared a project adds members.
+- The clone goes to the machine the member's bb server runs on, into bb's own
+  checkouts folder. A project with the same git remote is used instead.
+- Secret files travel as one set, up to 64 MB and 500 files. The newest set
+  wins: "newest" is the time its bb noticed the edit. Deleting a secret file is
+  not passed on.
+- Without a `setup/` folder the threads are shared, no secret files are sent,
+  and the member's setup agent works from the repo's own docs. It can ask the
+  owner's bb for an untracked file by its path.
 
 Agent-driven setup (works without sharing too)
 - The repo carries a `setup/` folder: `setup.sh` (safe to run twice),
