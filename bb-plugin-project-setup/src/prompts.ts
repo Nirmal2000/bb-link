@@ -5,7 +5,7 @@ import type { Step } from "./store.ts";
 const SKILL = "Load the skill named `project-setup` first and follow it exactly.";
 
 function rulesText(rules: string): string {
-  return `Rules for this project. They come before everything in the skill, and hold for scripts you write as well as for commands you run. Leave out what they rule out, such as a smoke check, and finish the rest:
+  return `Rules for this project. They come before everything in the skill, and hold for scripts you write as well as for commands you run. Leave out what they rule out, such as a smoke check, and finish the rest. The \`bb project-setup\` commands, \`publish\` included, are always allowed:
 
 ${rules}`;
 }
