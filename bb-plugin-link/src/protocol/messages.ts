@@ -6,6 +6,13 @@
 
 export const PROTOCOL_VERSION = 1;
 
+/** Largest WebSocket message either side may send. Beyond it the relay drops the connection (close 1009). */
+export const MAX_MESSAGE_BYTES = 20 * 1024 * 1024;
+/** Largest sealed blob, measured on the decoded ciphertext. Beyond it blob.put fails with `too_large`. */
+export const MAX_BLOB_BYTES = 10 * 1024 * 1024;
+/** WebSocket close code: another connection said hello with the same node id. */
+export const CLOSE_REPLACED = 4000;
+
 export interface RelayUser {
   id: string;
   /** Unique handle people type to invite someone (GitHub login in production). */
@@ -123,6 +130,7 @@ export type RelayErrorCode =
   | "forbidden"
   | "not_found"
   | "conflict"
+  | "too_large"
   | "unsupported_version"
   | "internal";
 
@@ -159,5 +167,27 @@ export interface RelayResults {
  * - channel.open: thread share -> owner only, one channel; project share -> any person on it.
  * - frame: sender must be on the channel's share. Never delivered to people who are not.
  * - presence: sent to nodes that share at least one share with the node that changed.
- * - blob.*: only people on the share; blob.get returns the blob addressed to the calling node.
+ * - blob.*: only people on the share; blob.get and blob.list cover blobs addressed to the calling node.
+ * - Anything the caller may not see answers `not_found`, the same as if it did not exist.
+ *   `forbidden` means the caller can see it but may not do that.
+ * - hello comes first on every connection. Node ids match [A-Za-z0-9_-]{8,128} and belong to one user forever.
+ * - channel.open again for the same thread and share succeeds and updates the title. A thread can be in
+ *   one share at a time (the channel id has no share in it), otherwise `conflict`.
+ *   channel.update / close: any node of the host user.
+ * - A frame that may not be delivered, or whose target is offline, is dropped without an answer.
+ *
+ * Pushes
+ * - Pushes are not stored. After every (re)connect, call share.list, invite.list, channel.list,
+ *   share.nodes and blob.list.
+ * - The node that made a request gets the result, not the push. All other nodes concerned, including
+ *   the same user's other nodes, get the push.
+ * - Joining a share (accept or auto-accept): the new member's nodes get share.changed, then one
+ *   channel.opened per existing channel. There is no invite.received for an auto-accept.
+ * - share.removed also means "this invite is gone" (withdrawn, declined on another node, share deleted).
+ *   It covers all the share's channels; no channel.closed follows for them.
+ * - When a member leaves or is removed, channels they host are closed (channel.closed to the others)
+ *   and blobs addressed to their nodes are deleted.
+ * - presence reports changes only; share.nodes gives the current state. Presence for an unknown node id
+ *   means a new node: call share.nodes. Fetch share.nodes right before sealing, since a node that says
+ *   hello with a new public key loses the blobs sealed to its old one.
  */

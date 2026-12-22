@@ -1,0 +1,23 @@
+{
+  "name": "bb-link-relay",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning --import tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --disable-warning=ExperimentalWarning --import tsx --test 'test/*.test.ts' '../bb-plugin-link/src/protocol/crypto.test.ts' '../bb-plugin-link/src/relay-client.test.ts'"
+  },
+  "dependencies": {
+    "tsx": "^4.23.15",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^5.9.0"
+  }
+}
