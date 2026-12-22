@@ -90,7 +90,8 @@ bb-plugin-link/             The sharing plugin (id: link). Server part + app par
   app.tsx, app/             UI: share menu, dialogs, author labels, composer lock,
                             sidebar styling.
 bb-plugin-project-setup/    The setup plugin (id: project-setup).
-docs/INSTALL.md             For people joining, and for whoever runs the relay.
+docs/INSTALL.md             For people joining.
+docs/RUN-RELAY.md           For whoever runs the relay.
 tools/                      bbt, test-instance (throwaway bb copies).
 ```
 
