@@ -46,8 +46,8 @@ can read its data.
 From a terminal: `bb link sign-in https://relay.example.com`, then
 `bb link status`.
 
-If GitHub accepts you but the relay does not, your login is probably not on
-the relay's list. Ask the person who runs it.
+If it says "… is not on this relay's list of people", ask the person who runs
+the relay to add your GitHub login.
 
 ### 3. Share
 
