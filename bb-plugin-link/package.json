@@ -11,31 +11,22 @@
   },
   "bb": {
     "name": "Link",
-    "description": "A BB plugin with an example todo list.",
+    "description": "Share threads and projects with people who run their own bb.",
     "branding": {
-      "icon": "ListTodo"
+      "icon": "UserRoundPlus"
     },
     "server": "./server.ts",
     "app": "./app.tsx"
   },
   "bbMarketplace": {},
   "dependencies": {
-    "@radix-ui/react-checkbox": "^1.4.2",
+    "@radix-ui/react-avatar": "^1.3.5",
     "@radix-ui/react-slot": "^1.5.1",
     "ws": "^8.23.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
     "@get-bb/plugin-sdk": "0.6.255",
-    "@types/better-sqlite3": "^9.6.0",
-    "@types/node": "^22.0.0",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@types/ws": "^8.18.2",
-    "better-sqlite3": "^13.0.3",
-    "cron-parser": "^5.5.0",
-    "hono": "^4.11.9",
-    "typescript": "^5.7.0",
     "@pierre/diffs": "~1.7.2",
     "@radix-ui/react-alert-dialog": "^1.2.2",
     "@radix-ui/react-context-menu": "^2.4.2",
@@ -47,10 +38,26 @@
     "@radix-ui/react-popover": "^1.3.2",
     "@radix-ui/react-select": "^2.4.2",
     "@radix-ui/react-tooltip": "^1.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.18.2",
+    "better-sqlite3": "^13.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "cron-parser": "^5.5.0",
+    "hono": "^4.11.9",
+    "jsdom": "^31.3.0",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.3",
-    "vaul": "^1.1.2"
+    "typescript": "^5.7.0",
+    "vaul": "^1.1.2",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "vitest run"
   }
 }
