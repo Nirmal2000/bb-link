@@ -11,7 +11,7 @@ Committed, and follows the branch like any other code.
 | --- | --- |
 | `setup/setup.sh` | Bash script, run as `bash setup/setup.sh` from anywhere in the repo. Installs toolchains and dependencies and generates code. Safe to run twice, never prompts, exits non-zero on failure. |
 | `setup/verify.sh` | Bash script, run from the repo root with stdin closed. A build plus a smoke check. Exit code 0 means "this machine is ready"; anything else means it is not. Prints `missing secret file: <path>` when one is absent. Never prints a secret value. Stopped after 30 minutes. |
-| `setup/SETUP.md` | Markdown for the agent: requirements, order, pitfalls, and a "What failed before" list with each fix. Always read from the default branch. |
+| `setup/SETUP.md` | Markdown for the agent: an optional `## Rules` section, requirements, order, pitfalls, and a "What failed before" list with each fix. Always read from the default branch. |
 | `setup/secrets.txt` | Untracked files the project needs. One `.gitignore` pattern per line, relative to the repo root; `#` starts a comment and `!` excludes. Paths only. A leading slash (`/.env`) names one exact file. |
 
 A project counts as prepared when `setup.sh` and `verify.sh` exist.
@@ -19,6 +19,12 @@ A project counts as prepared when `setup.sh` and `verify.sh` exist.
 **Setup version**: `git rev-parse HEAD:setup`, the hash of the `setup/` tree.
 With uncommitted changes under `setup/` it is `dirty-<hash of the files>`
 instead, so an edited checkout never passes for the committed version.
+
+**Rules**: `bb project-setup prepare --rules "Install and build only. Do not start
+containers."` gives the agent rules that come before the skill, and has it write
+them under `## Rules` in `SETUP.md`. Every later setup run, also one started by
+joining a shared project, gets that section in its prompt. `setup --rules` adds
+to it for one run.
 
 ## Status
 
@@ -61,8 +67,8 @@ await bb.sdk.plugins.callRpc({
 
 | Function | Method and input | Result |
 | --- | --- | --- |
-| `prepareProject(projectId, hostId)` | `v1.prepareProject` `{ projectId, hostId }` | `{ started: true }` |
-| `setUpMachine(projectId, hostId, { clone? })` | `v1.setUpMachine` `{ projectId, hostId, clone?: { gitRemoteUrl } }` | `{ started: true }` |
+| `prepareProject(projectId, hostId, { rules? })` | `v1.prepareProject` `{ projectId, hostId, rules? }` | `{ started: true }` |
+| `setUpMachine(projectId, hostId, { clone?, rules? })` | `v1.setUpMachine` `{ projectId, hostId, clone?: { gitRemoteUrl }, rules? }` | `{ started: true }` |
 | `recheck(projectId, hostId)` | `v1.recheck` `{ projectId, hostId }` | `{ started: true }` |
 | `getStatus(projectId)` | `v1.getStatus` `{ projectId }` | The project with every machine's status and open steps |
 | | `v1.listStatuses` `null` | `{ projects }` |

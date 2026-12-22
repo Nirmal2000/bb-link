@@ -4,16 +4,33 @@ import type { Step } from "./store.ts";
 
 const SKILL = "Load the skill named `project-setup` first and follow it exactly.";
 
-export function preparePrompt(projectName: string): string {
+function rulesText(rules: string): string {
+  return `Rules for this project. They come before everything in the skill, and hold for scripts you write as well as for commands you run. If they keep you from finishing, stop and report that with \`bb project-setup block\`:
+
+${rules}`;
+}
+
+/** The "Rules" section of SETUP.md, which holds on every machine. */
+export function rulesIn(notes: string | null): string | null {
+  const section = /^##[ \t]+Rules[ \t]*\r?\n([^]*?)(?=^##?[ \t]|(?![^]))/mu.exec(notes ?? "");
+  return section?.[1]?.trim() || null;
+}
+
+export function preparePrompt(projectName: string, rules: string | null): string {
+  const extra =
+    rules === null
+      ? ""
+      : `\n\n${rulesText(rules)}\n\nWrite these rules, word for word, under the heading \`## Rules\` at the top of \`setup/SETUP.md\`: every other machine gets them from there.`;
   return `Prepare ${projectName} so that bb can set it up on other machines. The project works on this machine.
 
-${SKILL} Do its "Prepare a project" part. Report through \`bb project-setup\`; you are done only when \`bb project-setup ready\` succeeds.`;
+${SKILL} Do its "Prepare a project" part. Report through \`bb project-setup\`; you are done only when \`bb project-setup ready\` succeeds.${extra}`;
 }
 
 export function setupPrompt(args: {
   projectName: string;
   cloned: boolean;
   hasBbEnvSetup: boolean;
+  rules: string | null;
   lastOutput: string | null;
 }): string {
   const context = [
@@ -21,6 +38,7 @@ export function setupPrompt(args: {
       ? "bb has just cloned the project here; nothing is installed yet."
       : "The project's folder already exists here. Keep the person's uncommitted work intact.",
   ];
+  if (args.rules !== null) context.unshift(rulesText(args.rules));
   if (args.hasBbEnvSetup) {
     context.push(
       "The repository has a `.bb-env-setup.sh`. It may not have run here, and it may be broken.",

@@ -361,3 +361,29 @@ test("an agent that a person stopped is not started again", async () => {
   assert.equal((await t.machine("one")).failure, "The setup thread was stopped");
   await t.harness.lifecycle.dispose();
 });
+
+test("a project's rules reach the agents and every later machine", async () => {
+  const notes = "# Setup\n\n## Rules\n\n- Build only.\n- Start no containers.\n\n## Order\n\nnpm ci\n";
+  const t = await start({ files: { ...FILES, "setup/SETUP.md": notes } });
+  const prompt = (at: number) =>
+    (t.harness.inspection.sdk.callsTo("threads.spawn")[at]![0] as { prompt: string }).prompt;
+
+  // The way a shared project is joined: nobody passes rules, they are in the repo.
+  await t.rpc("v1.setUpMachine", t.target("two"));
+  await t.until("two", (m) => m.threadId !== null);
+  assert.match(prompt(0), /before everything in the skill[^]*- Build only\.\n- Start no containers\./u);
+  assert.doesNotMatch(prompt(0), /npm ci/u);
+
+  await t.rpc("v1.prepareProject", { ...t.target("one"), rules: "Touch no database." });
+  await t.until("one", (m) => m.threadId !== null);
+  assert.match(prompt(1), /Touch no database\.[^]*word for word[^]*## Rules[^]*SETUP\.md/u);
+  await t.harness.lifecycle.dispose();
+
+  const plain = await start();
+  await plain.rpc("v1.setUpMachine", plain.target("two"));
+  await plain.until("two", (m) => m.threadId !== null);
+  const { prompt: without } = plain.harness.inspection.sdk.callsTo("threads.spawn")[0]![0] as { prompt: string };
+  assert.doesNotMatch(without, /Rules for this project/u);
+  await plain.rpc("v1.prepareProject", plain.target("one"));
+  await plain.harness.lifecycle.dispose();
+});

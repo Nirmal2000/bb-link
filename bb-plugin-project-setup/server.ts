@@ -50,15 +50,15 @@ export default function plugin(bb: BbPluginApi) {
     "v1.getStatus": ({ projectId }) => service.getStatus(projectId),
     "v1.checkoutStatus": ({ projectId, hostId, path }) =>
       service.checkoutStatus(projectId, hostId, path),
-    "v1.prepareProject": async ({ projectId, hostId }) => {
-      await service.prepareProject(projectId, hostId);
+    "v1.prepareProject": async ({ projectId, hostId, rules }) => {
+      await service.prepareProject(projectId, hostId, rules);
       return started;
     },
-    "v1.setUpMachine": async ({ projectId, hostId, clone }) => {
+    "v1.setUpMachine": async ({ projectId, hostId, clone, rules }) => {
       await service.setUpMachine(
         projectId,
         hostId,
-        clone === undefined ? {} : { clone },
+        { ...(clone === undefined ? {} : { clone }), ...(rules === undefined ? {} : { rules }) },
       );
       return started;
     },
