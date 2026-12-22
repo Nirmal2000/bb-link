@@ -58,7 +58,9 @@ bb plugin config link set sidebarPeople line
   is cut by bb itself after 32,000. The copy says how much is missing.
 - **A connection that goes silent** without closing is noticed after up to 90
   seconds. Until then the owner still looks online; a message sent then fails
-  after 15 seconds with "did not answer".
+  after 15 seconds with "did not answer", and can still
+  arrive when the connection comes back: the copy then shows it twice, the
+  owner's thread once.
 - **Files** in one message: 20 MB together. Other guests see their names only.
 - **Questions** asked through bb's question form reach guests. Forms of other
   plugins do not; the owner answers those.
