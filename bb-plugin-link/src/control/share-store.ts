@@ -30,6 +30,18 @@ export function createShareStore(db: BetterSqlite3.Database) {
     addLeft: (shareId: string) => run("INSERT OR IGNORE INTO left_shares (share_id) VALUES (?)", shareId),
     removeLeft: (shareId: string) => run("DELETE FROM left_shares WHERE share_id = ?", shareId),
 
+    /** Copies of a shared project's threads that the person deleted. */
+    isDismissed: (channelId: string) => get("SELECT share_id FROM dismissed_channels WHERE channel_id = ?", channelId) !== undefined,
+    dismiss: (channelId: string, shareId: string) =>
+      run("INSERT OR REPLACE INTO dismissed_channels (channel_id, share_id) VALUES (?, ?)", channelId, shareId),
+    forgetDismissed: (shareId: string) => run("DELETE FROM dismissed_channels WHERE share_id = ?", shareId),
+
+    /** What this bb knows about each shared project (`projects.ts`). */
+    projectLinks: () => all("SELECT link FROM project_links").map((row) => JSON.parse(row.link!) as unknown),
+    saveProjectLink: (shareId: string, link: object) =>
+      run("INSERT OR REPLACE INTO project_links (share_id, link) VALUES (?, ?)", shareId, JSON.stringify(link)),
+    removeProjectLink: (shareId: string) => run("DELETE FROM project_links WHERE share_id = ?", shareId),
+
     section: (ownerId: string, projectName: string) =>
       get("SELECT section_id FROM sections WHERE owner_id = ? AND project_name = ?", ownerId, projectName)?.section_id ?? null,
     setSection: (ownerId: string, projectName: string, sectionId: string) =>

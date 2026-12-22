@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning --import tsx src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --disable-warning=ExperimentalWarning --import tsx --test 'test/*.test.ts' '../bb-plugin-link/src/protocol/crypto.nodetest.ts' '../bb-plugin-link/src/relay-client.nodetest.ts' '../bb-plugin-link/src/control/account.nodetest.ts'"
+    "test": "node --disable-warning=ExperimentalWarning --import tsx --test 'test/*.test.ts' '../bb-plugin-link/src/protocol/crypto.nodetest.ts' '../bb-plugin-link/src/relay-client.nodetest.ts' '../bb-plugin-link/src/control/account.nodetest.ts' '../bb-plugin-link/src/control/projects.nodetest.ts'"
   },
   "dependencies": {
     "tsx": "^4.23.15",

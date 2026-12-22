@@ -27,6 +27,18 @@ export interface LocalThread {
   ordinary: boolean;
 }
 
+/** What thread sharing asks the project side (`projects.ts`). */
+export interface ProjectSide {
+  /** The share's threads that run in this bb. Null: this bb does not have the project (yet). */
+  threads(shareId: string): Promise<{ threadId: string; title: string }[] | null>;
+  /** The local project a project share's mirrors go into; null while there is none. */
+  projectOf(shareId: string): string | null;
+  /** The shared project's name, when this local project is shared. */
+  sharedName(projectId: string): string | null;
+  /** The relay said something new; `resynced`: after a connect, when everything was read again. */
+  relayChanged(resynced: boolean): void;
+}
+
 export interface SharesDeps {
   links: { host: ThreadLinks["host"]; guest: ThreadLinks["guest"] };
   store: ShareStore;
@@ -34,6 +46,7 @@ export interface SharesDeps {
   localThread(threadId: string): Promise<LocalThread | null>;
   projectName(projectId: string): Promise<string>;
   sectionFor(owner: LinkPerson, projectName: string): Promise<string>;
+  projects: ProjectSide;
   setNodes(nodes: readonly RelayNode[]): void;
   me(): LinkPerson | null;
   publish(event: LinkChangedEvent): void;
@@ -41,6 +54,11 @@ export interface SharesDeps {
 }
 
 export type Shares = ReturnType<typeof createShares>;
+
+interface ShareOpening {
+  open(relay: RelayConnection): Promise<string>;
+  undo(): void;
+}
 
 const person = ({ id, login, name, avatarUrl }: RelayUser): LinkPerson => ({ id, login, name, avatarUrl });
 const nameOf = (user: { name: string; login: string }) => user.name || user.login;
@@ -78,6 +96,7 @@ export function createShares(deps: SharesDeps) {
     store.save(shares.values(), channels.values());
     for (const scope of scopes) publish({ scope });
     work.poke();
+    deps.projects.relayChanged(false);
   }
   function dropShare(shareId: string): void {
     shares.delete(shareId);
@@ -151,6 +170,7 @@ export function createShares(deps: SharesDeps) {
       if (client !== from || from.state !== "online") return;
       synced = true;
       changed("threads", "invites", "account");
+      deps.projects.relayChanged(true);
     } catch (error) {
       if (client !== from || from.state !== "online") return;
       deps.warn(`could not read the shares from the relay: ${errorText(error)}`);
@@ -183,10 +203,19 @@ export function createShares(deps: SharesDeps) {
       const failures: unknown[] = [];
       const me = deps.me();
       for (const share of [...shares.values()]) {
+        if (share.kind === "project") {
+          try {
+            if (!(await hostProject(client, share, failures))) continue;
+          } catch (error) {
+            failures.push(error);
+          }
+        }
         const own = [...channels.values()].filter((channel) => channel.shareId === share.id);
         for (const channel of own) {
           try {
-            if (channel.hostNodeId === nodeId) await hostChannel(client, share, channel);
+            if (channel.hostNodeId === nodeId) {
+              if (share.kind === "thread") await hostChannel(client, share, channel);
+            }
             // A thread this person runs on another computer of theirs is not repeated here.
             else if (channel.hostUserId !== me?.id) await mirrorChannel(share, channel);
           } catch (error) {
@@ -206,34 +235,107 @@ export function createShares(deps: SharesDeps) {
 
   async function hostChannel(relay: RelayConnection, share: RelayShare, channel: RelayChannel): Promise<void> {
     const thread = await deps.localThread(channel.hostThreadId);
-    if (thread === null || (share.kind === "thread" && isDeserted(share))) {
+    if (thread === null || isDeserted(share)) {
       links.host.stopSharing(channel.hostThreadId);
-      if (share.kind === "thread") await deleteShare(relay, share.id);
+      await deleteShare(relay, share.id);
       return;
     }
     links.host.startSharing(channel.hostThreadId, channel.id);
     const title = thread.title.slice(0, MAX_TITLE);
-    if (channel.title !== title) {
-      const answer = await relay.request("channel.update", { channelId: channel.id, title });
-      channels.set(channel.id, answer.channel);
-    }
-    if (share.kind === "thread" && share.title !== title) {
+    await renameChannel(relay, channel, title);
+    if (share.title !== title) {
       const answer = await relay.request("share.update", { shareId: share.id, title });
       shares.set(share.id, answer.share);
     }
   }
 
+  async function renameChannel(relay: RelayConnection, channel: RelayChannel, title: string): Promise<void> {
+    if (channel.title === title) return;
+    const answer = await relay.request("channel.update", { channelId: channel.id, title });
+    channels.set(channel.id, answer.channel);
+  }
+
+  /** Makes the project's threads that run here channels of its share. False when the share is gone. */
+  async function hostProject(relay: RelayConnection, share: RelayShare, failures: unknown[]): Promise<boolean> {
+    const threads = await deps.projects.threads(share.id);
+    const abandoned = threads !== null || Date.now() - share.createdAt > ORPHAN_MS;
+    if (share.owner.id === deps.me()?.id && isDeserted(share) && abandoned) {
+      for (const { hostThreadId } of ownChannels(share.id)) links.host.stopSharing(hostThreadId);
+      await deleteShare(relay, share.id);
+      deps.projects.relayChanged(false);
+      return false;
+    }
+    if (threads === null) return true;
+    const wanted = new Set(threads.map((thread) => thread.threadId));
+    for (const channel of ownChannels(share.id)) {
+      if (wanted.has(channel.hostThreadId)) continue;
+      links.host.stopSharing(channel.hostThreadId);
+      await relay.request("channel.close", { channelId: channel.id }).catch(unlessGone);
+      channels.delete(channel.id);
+    }
+    for (const { threadId, title: fullTitle } of threads) {
+      try {
+        const title = fullTitle.slice(0, MAX_TITLE);
+        let channel = channels.get(`${nodeId}:${threadId}`);
+        if (channel !== undefined && channel.shareId !== share.id) {
+          if (!(await giveUpOwnShare(relay, share, channel))) continue;
+          channel = undefined;
+        }
+        if (channel === undefined) {
+          const answer = await relay.request("channel.open", { shareId: share.id, hostThreadId: threadId, title });
+          channel = answer.channel;
+          channels.set(channel.id, channel);
+        }
+        links.host.startSharing(threadId, channel.id);
+        await renameChannel(relay, channel, title);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    return true;
+  }
+  const ownChannels = (shareId: string) =>
+    [...channels.values()].filter((channel) => channel.shareId === shareId && channel.hostNodeId === nodeId);
+
+  /**
+   * A thread can be in one share. One that was shared on its own moves to its project's share once
+   * everybody on it is on the project too; until then it stays where it is, so nobody loses it.
+   */
+  async function giveUpOwnShare(relay: RelayConnection, project: RelayShare, channel: RelayChannel): Promise<boolean> {
+    const own = shares.get(channel.shareId);
+    if (own?.kind === "project") return false;
+    const members = new Set(project.members.map((user) => user.id));
+    if (own !== undefined && ![...own.members, ...own.pending].every((user) => members.has(user.id))) return false;
+    links.host.stopSharing(channel.hostThreadId);
+    await deleteShare(relay, channel.shareId);
+    return true;
+  }
+
+  /** Mirrors seen to be in the right project, so that bb is asked once. */
+  const placed = new Set<string>();
+
   async function mirrorChannel(share: RelayShare, channel: RelayChannel): Promise<void> {
-    const mirror = links.guest.mirrors().find((entry) => entry.channelId === channel.id);
+    const projectId = share.kind === "project" ? deps.projects.projectOf(share.id) : undefined;
+    if (projectId === null || store.isDismissed(channel.id)) return;
+    let mirror = links.guest.mirrors().find((entry) => entry.channelId === channel.id);
+    if (projectId !== undefined && mirror !== undefined && !placed.has(`${projectId} ${mirror.threadId}`)) {
+      const thread = await deps.localThread(mirror.threadId);
+      if (thread !== null && thread.projectId !== projectId) {
+        // It was shared on its own before. bb cannot move a thread to another project, so it is made anew there.
+        await links.guest.removeMirror(mirror.threadId, { deleteThread: true });
+        mirror = undefined;
+      } else placed.add(`${projectId} ${mirror.threadId}`);
+    }
     if (mirror !== undefined && !mirror.ended) return;
     const host = person(peopleOf(share).find((user) => user.id === channel.hostUserId) ?? share.owner);
     // Taken up again where the person has it now; only a new one needs a place.
-    const sectionId = mirror === undefined ? await deps.sectionFor(host, share.projectName) : undefined;
+    const sectionId = mirror === undefined && projectId === undefined ? await deps.sectionFor(host, share.projectName) : undefined;
     await links.guest.createMirror(channel.id, {
       title: channel.title || "Shared thread",
       projectName: share.projectName,
       hostUser: host,
       ...(sectionId === undefined ? {} : { sectionId }),
+      ...(projectId === undefined ? {} : { projectId }),
     });
   }
 
@@ -267,7 +369,9 @@ export function createShares(deps: SharesDeps) {
   function mirrorDeleted(channelId: string): void {
     const channel = channels.get(channelId);
     if (channel === undefined) return;
+    // One deleted copy of a project's thread stays away without leaving the project.
     if (shares.get(channel.shareId)?.kind === "thread") store.addLeft(channel.shareId);
+    else store.dismiss(channel.id, channel.shareId);
     channels.delete(channelId);
     publish({ scope: "threads" });
     work.poke();
@@ -286,7 +390,8 @@ export function createShares(deps: SharesDeps) {
     // Remembered from another account, until the relay has answered for this one.
     if (!people.some((entry) => entry.id === me.id)) return null;
     const host = people.find((entry) => entry.id === channel.hostUserId) ?? people[0]!;
-    const canManage = share.owner.id === me.id;
+    // Who is on a project is changed on the project, not on one of its threads.
+    const canManage = share.kind === "thread" && share.owner.id === me.id;
     return {
       threadId,
       role,
@@ -313,6 +418,8 @@ export function createShares(deps: SharesDeps) {
   /** Null when the local person may share the thread. */
   async function refusal(threadId: string): Promise<string | null> {
     if (deps.me() === null) return "Sign in to share threads.";
+    const state = stateOfThread(threadId);
+    if (state?.shareKind === "project") return withEveryone(shares.get(state.shareId)?.projectName ?? "this project");
     const mirror = links.guest.mirrors().find((entry) => entry.threadId === threadId);
     if (mirror !== undefined) {
       return mirror.ended
@@ -322,9 +429,14 @@ export function createShares(deps: SharesDeps) {
     const thread = await deps.localThread(threadId);
     if (thread === null) return "This thread does not exist any more.";
     if (!thread.ordinary) return "This is a copy of someone else's thread.";
+    // Its channel is about to open.
+    const project = state === null ? deps.projects.sharedName(thread.projectId) : null;
+    if (project !== null) return withEveryone(project);
     if (client === null || !synced) return "Not connected to the relay. Try again in a moment.";
     return null;
   }
+
+  const withEveryone = (project: string) => `Already shared with everyone on ${project}.`;
 
   /** Runs what a person asked for, one at a time, with errors they can read. */
   const act = <T>(task: () => Promise<T>) =>
@@ -349,34 +461,13 @@ export function createShares(deps: SharesDeps) {
 
     share: (threadId: string, loginInput: string) =>
       act(async (): Promise<ThreadLinkState> => {
-        const login = loginInput.trim().replace(/^@/u, "");
-        if (login === "") throw new LinkError("Enter a username.", "invalid");
+        const login = checkLogin(loginInput);
         const reason = await refusal(threadId);
         if (reason !== null) throw new LinkError(reason, "forbidden");
-        const relay = connection();
-        if (login.toLowerCase() === deps.me()?.login.toLowerCase()) throw new LinkError("That's you.", "invalid");
-
-        // Looked up first, so that a mistyped name leaves nothing behind.
-        const { user } = await relay.request("user.lookup", { login });
-        if (user === null) throw new LinkError(`No one with the username "${login}" has signed in to this relay yet.`, "not_found");
-        const existing = stateOfThread(threadId);
-        if (existing?.people.some((entry) => entry.id === user.id)) throw new LinkError(`${nameOf(user)} is already on this thread.`);
-        if (existing?.pending.some((entry) => entry.id === user.id)) throw new LinkError(`${nameOf(user)} is already invited.`);
-
-        const shareId = existing?.shareId ?? (await openShare(relay, threadId));
-        try {
-          const { share } = await relay.request("share.invite", { shareId, login });
-          shares.set(share.id, share);
-        } catch (error) {
-          if (existing === null) {
-            links.host.stopSharing(threadId);
-            // If this fails too, `converge` deletes the share: it has nobody on it.
-            await deleteShare(relay, shareId).catch(() => {});
-          }
-          throw error;
-        }
-        store.useContact(user.id);
-        if (!contacts.some((entry) => entry.id === user.id)) contacts = [...contacts, person(user)];
+        await invite(login, "thread", stateOfThread(threadId)?.shareId ?? null, {
+          open: (relay) => openShare(relay, threadId),
+          undo: () => links.host.stopSharing(threadId),
+        });
         changed("threads");
         const state = stateOfThread(threadId);
         if (state === null) throw new LinkError("The connection to the relay was lost. Try again in a moment.");
@@ -388,25 +479,12 @@ export function createShares(deps: SharesDeps) {
         const relay = connection();
         const state = stateOfThread(threadId);
         if (state === null) return null;
+        if (state.shareKind === "project") {
+          throw new LinkError("This thread is shared through its project. Remove people from the project instead.", "forbidden");
+        }
         if (!state.canManage) throw new LinkError(`Only ${nameOf(state.host)} can remove people.`, "forbidden");
         if (userId === deps.me()?.id) throw new LinkError("You run this thread, so you cannot be removed.", "invalid");
-        const known = [...state.people, ...state.pending].some((entry) => entry.id === userId);
-        if (known) {
-          const answer = await relay.request("share.removeMember", { shareId: state.shareId, userId }).catch(unlessGone);
-          const share = answer?.share ?? shares.get(state.shareId);
-          if (share !== undefined) {
-            shares.set(share.id, {
-              ...share,
-              members: share.members.filter((user) => user.id !== userId),
-              pending: share.pending.filter((user) => user.id !== userId),
-            });
-          }
-        }
-        const share = shares.get(state.shareId);
-        if (share === undefined || isDeserted(share)) {
-          links.host.stopSharing(threadId);
-          await deleteShare(relay, state.shareId);
-        }
+        if (!(await takeOff(relay, state.shareId, userId))) links.host.stopSharing(threadId);
         changed("threads");
         return stateOfThread(threadId);
       }),
@@ -427,7 +505,6 @@ export function createShares(deps: SharesDeps) {
     async accept(shareId: string): Promise<void> {
       await act(async () => {
         const relay = connection();
-        if (invites.get(shareId)?.share.kind === "project") throw new LinkError("Sharing projects is not available yet.");
         const answer = await relay.request("invite.accept", { shareId }).catch(inviteGone(shareId));
         shares.set(shareId, answer.share);
         for (const channel of answer.channels) channels.set(channel.id, channel);
@@ -466,6 +543,64 @@ export function createShares(deps: SharesDeps) {
     localThreadChanged(threadId: string): void {
       if (links.host.sharing().some((entry) => entry.threadId === threadId)) work.poke();
     },
+    /** Compares everything again, e.g. because a shared project's threads changed. */
+    poke: work.poke,
+
+    /* ── project shares (`projects.ts`) ── */
+
+    project: (shareId: string) => shares.get(shareId),
+    projectShares: () => [...shares.values()].filter((share) => share.kind === "project"),
+    /** The connection, once the relay's lists have been read on it. */
+    online: () => (client === null || nodeId === null || !synced || client.state !== "online" ? null : { client, nodeId }),
+    /** Invites a person to a project. `open` makes the share on first use, `undo` takes back what it did. */
+    inviteToProject: (loginInput: string, prepare: () => Promise<{ shareId: string | null } & ShareOpening>) =>
+      act(async () => {
+        const login = checkLogin(loginInput);
+        connection();
+        const { shareId, ...opening } = await prepare();
+        await invite(login, "project", shareId, opening);
+        changed("threads", "projects");
+      }),
+    /** Records a new project share before anyone is on it. */
+    async createProjectShare(relay: RelayConnection, project: { name: string; gitRemoteUrl: string }): Promise<string> {
+      const title = project.name.slice(0, MAX_TITLE);
+      const { share } = await relay.request("share.create", {
+        kind: "project",
+        title,
+        projectName: title,
+        gitRemoteUrl: project.gitRemoteUrl,
+      });
+      shares.set(share.id, share);
+      return share.id;
+    },
+    /** With nobody left the share is deleted. */
+    removeFromProject: (shareId: string, userId: string) =>
+      act(async () => {
+        await takeOff(connection(), shareId, userId);
+        changed("threads", "projects");
+      }),
+    /** A member leaves; the owner's leaving ends the share for everyone. */
+    leaveProject: (shareId: string) =>
+      act(async () => {
+        const relay = connection();
+        const share = shares.get(shareId);
+        if (share === undefined) return;
+        if (share.owner.id === deps.me()?.id) await deleteShare(relay, shareId);
+        else await relay.request("share.leave", { shareId }).catch(unlessGone);
+        dropShare(shareId);
+        changed("threads", "projects");
+      }),
+    renameProject: (shareId: string, name: string) =>
+      act(async () => {
+        const title = name.slice(0, MAX_TITLE);
+        const share = shares.get(shareId);
+        if (share === undefined || (share.title === title && share.projectName === title)) return;
+        const answer = await connection().request("share.update", { shareId, title, projectName: title });
+        shares.set(shareId, answer.share);
+        changed("threads", "projects");
+      }),
+    /** Deleted copies come back when the person joins again. */
+    forgetDismissed: store.forgetDismissed,
 
     dispose(): void {
       attach(null, null);
@@ -474,6 +609,58 @@ export function createShares(deps: SharesDeps) {
     /** Resolves when nothing is under way, so that a thread being created is also recorded. */
     idle: () => lock(async () => {}),
   };
+
+  function checkLogin(input: string): string {
+    const login = input.trim().replace(/^@/u, "");
+    if (login === "") throw new LinkError("Enter a username.", "invalid");
+    return login;
+  }
+
+  async function invite(login: string, what: "thread" | "project", known: string | null, opening: ShareOpening): Promise<void> {
+    const relay = connection();
+    if (login.toLowerCase() === deps.me()?.login.toLowerCase()) throw new LinkError("That's you.", "invalid");
+    // Looked up first, so that a mistyped name leaves nothing behind.
+    const { user } = await relay.request("user.lookup", { login });
+    if (user === null) throw new LinkError(`No one with the username "${login}" has signed in to this relay yet.`, "not_found");
+    const existing = known === null ? undefined : shares.get(known);
+    if (existing !== undefined && peopleOf(existing).some((entry) => entry.id === user.id)) {
+      throw new LinkError(`${nameOf(user)} is already on this ${what}.`);
+    }
+    if (existing?.pending.some((entry) => entry.id === user.id)) throw new LinkError(`${nameOf(user)} is already invited.`);
+
+    const shareId = existing?.id ?? (await opening.open(relay));
+    try {
+      const { share } = await relay.request("share.invite", { shareId, login });
+      shares.set(share.id, share);
+    } catch (error) {
+      if (existing === undefined) {
+        opening.undo();
+        // If this fails too, `converge` deletes the share: it has nobody on it.
+        await deleteShare(relay, shareId).catch(() => {});
+      }
+      throw error;
+    }
+    store.useContact(user.id);
+    if (!contacts.some((entry) => entry.id === user.id)) contacts = [...contacts, person(user)];
+  }
+
+  /** Takes a person off a share. False when nobody was left and the share is deleted. */
+  async function takeOff(relay: RelayConnection, shareId: string, userId: string): Promise<boolean> {
+    const before = shares.get(shareId);
+    if (before !== undefined && [...before.members, ...before.pending].some((user) => user.id === userId)) {
+      const answer = await relay.request("share.removeMember", { shareId, userId }).catch(unlessGone);
+      const share = answer?.share ?? before;
+      shares.set(share.id, {
+        ...share,
+        members: share.members.filter((user) => user.id !== userId),
+        pending: share.pending.filter((user) => user.id !== userId),
+      });
+    }
+    const share = shares.get(shareId);
+    if (share !== undefined && !isDeserted(share)) return true;
+    await deleteShare(relay, shareId);
+    return false;
+  }
 
   async function openShare(relay: RelayConnection, threadId: string): Promise<string> {
     const thread = await deps.localThread(threadId);

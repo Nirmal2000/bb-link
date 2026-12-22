@@ -2,6 +2,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { errorText } from "../serial.ts";
 import { LinkError } from "./errors.ts";
+import type { LinkPerson, ProjectLinkState } from "../rpc-contract.ts";
 import type { Control } from "./index.ts";
 
 interface Command {
@@ -11,20 +12,27 @@ interface Command {
   run(...args: string[]): unknown;
 }
 
-export function registerLinkCli(bb: BbPluginApi, { account, shares, links }: Control): void {
-  async function remove(threadId: string, login: string) {
-    const { state } = await shares.threadState(threadId);
+export function registerLinkCli(bb: BbPluginApi, { account, shares, projects, links }: Control): void {
+  function find(state: { people: LinkPerson[]; pending: LinkPerson[] } | null, login: string, what: string): string {
     const wanted = login.replace(/^@/u, "").toLowerCase();
     const found = [...(state?.people ?? []), ...(state?.pending ?? [])].find((entry) => entry.login.toLowerCase() === wanted);
-    if (found === undefined) throw new LinkError(`${login} is not on this thread.`, "not_found");
-    return shares.removePerson(threadId, found.id);
+    if (found === undefined) throw new LinkError(`${login} is not on this ${what}.`, "not_found");
+    return found.id;
+  }
+  const remove = async (threadId: string, login: string) =>
+    shares.removePerson(threadId, find((await shares.threadState(threadId)).state, login, "thread"));
+
+  function project(projectId: string): ProjectLinkState {
+    const state = projects.linked().find((entry) => entry.projectId === projectId);
+    if (state === undefined) throw new LinkError("This project is not shared.", "not_found");
+    return state;
   }
   const commands: Record<string, Command> = {
     status: {
       usage: "",
-      summary: "Show the account and every shared thread",
+      summary: "Show the account, every shared thread and every shared project",
       args: 0,
-      run: () => ({ account: account.status(), threads: shares.linked(), invites: shares.invites().length }),
+      run: () => ({ account: account.status(), threads: shares.linked(), projects: projects.linked(), invites: shares.invites().length }),
     },
     "sign-in": {
       usage: "<relay-url> [developer-username [name…]]",
@@ -37,6 +45,34 @@ export function registerLinkCli(bb: BbPluginApi, { account, shares, links }: Con
     share: { usage: "<thread-id> <username>", summary: "Share a thread with a person", args: 2, run: (id, login) => shares.share(id!, login!) },
     remove: { usage: "<thread-id> <username>", summary: "Take a person off a thread", args: 2, run: (id, login) => remove(id!, login!) },
     people: { usage: "<thread-id>", summary: "Show who is on a thread", args: 1, run: (id) => shares.threadState(id!) },
+    "project-share": {
+      usage: "<project-id> <username>",
+      summary: "Share a project, its threads and its secret files with a person",
+      args: 2,
+      run: (id, login) => projects.share(id!, login!),
+    },
+    "project-remove": {
+      usage: "<project-id> <username>",
+      summary: "Take a person off a project; a member can take off themselves",
+      args: 2,
+      run: (id, login) => projects.removePerson(id!, find(project(id!), login!, "project")),
+    },
+    "project-people": {
+      usage: "<project-id>",
+      summary: "Show who is on a project",
+      args: 1,
+      run(id) {
+        const { owner, people, pending } = project(id!);
+        return { owner, people, pending };
+      },
+    },
+    "project-status": {
+      usage: "[project-id]",
+      summary: "Show shared projects and how far joining them has got",
+      args: 0,
+      run: (id) => (id === undefined ? projects.linked() : project(id)),
+    },
+    "project-retry": { usage: "<project-id>", summary: "Try a failed join again", args: 1, run: (id) => projects.retry(id!) },
     contacts: { usage: "", summary: "Show people shared with before", args: 0, run: () => shares.contacts() },
     invites: { usage: "", summary: "Show invites waiting for an answer", args: 0, run: () => shares.invites() },
     accept: { usage: "<share-id>", summary: "Accept an invite", args: 1, run: (id) => shares.accept(id!) },
@@ -47,7 +83,7 @@ export function registerLinkCli(bb: BbPluginApi, { account, shares, links }: Con
 
   bb.cli.register({
     name: "link",
-    summary: "Share threads with people who run their own bb",
+    summary: "Share threads and projects with people who run their own bb",
     commands: Object.entries(commands).map(([name, command]) => ({ name, summary: command.summary, usage: usage(name) })),
     async run(argv) {
       const [name = "", ...args] = argv;

@@ -48,6 +48,7 @@ const projectStateSchema = z.object({
   canManage: z.boolean(),
   join: z.enum(["none", "cloning", "secrets", "setup", "ready", "failed"]),
   joinError: z.string().nullable(),
+  joinNote: z.string().nullable().optional(),
 });
 
 export const linkRpcContract = defineRpcContract({

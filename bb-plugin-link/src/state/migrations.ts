@@ -88,4 +88,14 @@ export const MIGRATIONS: string[] = [
      user_id TEXT PRIMARY KEY,
      used_at INTEGER NOT NULL
    )`,
+  // Copies of a shared project's threads that the person deleted; they are not made again.
+  `CREATE TABLE dismissed_channels (
+     channel_id TEXT PRIMARY KEY,
+     share_id TEXT NOT NULL
+   )`,
+  // Shared projects of this bb: local project, join progress, version of the secret files (no contents).
+  `CREATE TABLE project_links (
+     share_id TEXT PRIMARY KEY,
+     link TEXT NOT NULL
+   )`,
 ];

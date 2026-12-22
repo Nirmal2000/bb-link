@@ -65,6 +65,8 @@ export interface ProjectLinkState {
   /** Progress of the one-click join on this bb. */
   join: "none" | "cloning" | "secrets" | "setup" | "ready" | "failed";
   joinError: string | null;
+  /** Something to know that is not a failure, e.g. that setup needs a person, or that no secret files are listed. */
+  joinNote?: string | null;
 }
 
 export interface LinkRpc {
