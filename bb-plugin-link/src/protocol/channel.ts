@@ -93,7 +93,8 @@ export const wireRowSchema = z.discriminatedUnion("kind", [
   z.object({
     ...rowBase,
     kind: z.literal("notice"),
-    level: z.enum(["warning", "error", "compaction"]),
+    /** `stopped`: someone or something ended the run before the agent did. */
+    level: z.enum(["warning", "error", "compaction", "stopped"]),
     title: z.string(),
     detail: z.string().nullable(),
   }),

@@ -193,10 +193,23 @@ test("stop is forwarded and ends with the host's last rows", async () => {
   await tick(20);
   const stopped = mirror.stop();
   mirror.receive({ t: "stop.result", requestId: lastSent("stop").requestId, ok: true, error: null });
-  host([userRow("u1", "q"), commandRow("c1", "t1", { status: "interrupted", exitCode: null })], { endings: { t1: "interrupted" } });
+  const marker: WireRow = { kind: "notice", id: "x1", turnId: null, at: 1, level: "stopped", title: "Stopped manually", detail: null };
+  host([userRow("u1", "q"), commandRow("c1", "t1", { status: "interrupted", exitCode: null }), marker], { endings: { t1: "interrupted" } });
   await stopped;
   assert.deepEqual(local.shown.slice(-2), [
     { kind: "command", text: "echo hi: interrupted" },
+    { kind: "turn-end", text: "interrupted" },
+  ]);
+  mirror.dispose();
+});
+
+test("a run stopped on the host says so here", async () => {
+  const { local, host, mirror } = setup();
+  const stopped: WireRow = { kind: "notice", id: "x1", turnId: null, at: 1, level: "stopped", title: "Stopped manually", detail: null };
+  host([userRow("u1", "q"), textRow("a1", "one", "t1"), stopped]);
+  await until(() => local.shown.at(-1)?.kind === "turn-end", "the turn ends");
+  assert.deepEqual(local.shown.slice(-2), [
+    { kind: "warning", text: "Stopped manually" },
     { kind: "turn-end", text: "interrupted" },
   ]);
   mirror.dispose();

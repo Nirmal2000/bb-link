@@ -144,9 +144,10 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
       case "context-clear":
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
+      case "thread-interrupted":
+        return { ...base, kind: "notice", level: "stopped", title: row.title, detail: null };
       default:
-        // Provisioning, parent changes, unknown provider events and "stopped"
-        // markers are about the host's own machine; the turn's ending says the rest.
+        // Provisioning, parent changes and unknown provider events are about the host's own machine.
         return null;
     }
   }

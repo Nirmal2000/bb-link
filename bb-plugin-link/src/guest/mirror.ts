@@ -115,6 +115,8 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   const inserts = new Map<string, Deferred<string>>();
   const acks = new Map<string, Deferred<void>>();
   const stops = new Map<string, Deferred<void>>();
+  /** The host's run was stopped on its side; the local turn that shows it ends like that. */
+  let stoppedThere = false;
   const raised = new Map<string, RaisedRequest>();
   let settledWaiters: Deferred<void>[] = [];
   let title = record.title;
@@ -300,9 +302,11 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   function endTurn(options: { cutShort?: boolean; failed?: boolean } = {}): void {
     if (!turnOpen) return;
     const ending = hostTurnId === null ? undefined : (pastEndings[hostTurnId] ?? model.state()?.endings[hostTurnId]);
-    const status = options.cutShort === true ? "interrupted" : (ending ?? (options.failed === true ? "failed" : "completed"));
+    const status =
+      options.cutShort === true || stoppedThere ? "interrupted" : (ending ?? (options.failed === true ? "failed" : "completed"));
     leaveTurn(options.cutShort === true);
     emit({ kind: "turn.boundary", status });
+    stoppedThere = false;
     setTurn(false, null);
   }
 
@@ -364,6 +368,14 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   function showOutput(row: OutputRow): void {
     // bb keeps its own record of a question it asked here.
     if (row.kind === "item" && row.interactionId !== null && store.localRequest(threadId, row.interactionId) !== null) {
+      return markDone(row.id);
+    }
+    if (row.kind === "notice" && row.level === "stopped") {
+      // bb says so itself about a run that was stopped here.
+      if (turnOpen && stops.size === 0) {
+        emit({ kind: "provider.warning", summary: row.title, vouchedTurn: true });
+        stoppedThere = true;
+      }
       return markDone(row.id);
     }
     const known = records.get(row.id) ?? { phase: "open" as const, generation: 0, base: 0 };
