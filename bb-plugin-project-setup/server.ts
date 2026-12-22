@@ -92,9 +92,12 @@ export default function plugin(bb: BbPluginApi) {
         ),
       };
     },
-    "v1.secrets.pack": async ({ projectId, hostId }, { experimental_caller }) => {
+    "v1.secrets.pack": async (
+      { projectId, hostId, paths },
+      { experimental_caller },
+    ) => {
       requireSecretCaller(experimental_caller);
-      const { bundle, hash } = await service.packSecretFiles(projectId, hostId);
+      const { bundle, hash } = await service.packSecretFiles(projectId, hostId, paths);
       return { bundleBase64: Buffer.from(bundle).toString("base64"), hash };
     },
     "v1.secrets.unpack": async (
