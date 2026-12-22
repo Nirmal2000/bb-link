@@ -573,24 +573,28 @@ test("the clone command: complete or absent, and nothing in an address is run", 
   const { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "bb-link-clone-"));
-  try {
-    execFileSync("git", ["init", "-q", "--bare", join(dir, "it's.git")]);
-    const target = join(dir, "check outs", "it's here");
-    mkdirSync(`${target}.cloning-old`, { recursive: true });
-    const run = (url: string, path: string) => spawnSync("/bin/zsh", ["-c", cloneCommand(url, path)], { encoding: "utf8" });
-    assert.equal(run(join(dir, "it's.git"), target).status, 0);
-    assert.deepEqual(readdirSync(join(dir, "check outs")), ["it's here"]);
-    writeFileSync(join(target, "kept"), "");
-    assert.equal(run("/nope", target).status, 0, "a finished clone is left alone");
-    assert.equal(existsSync(join(target, "kept")), true);
-    const failed = run(`/nope'; touch ${dir}/pwned; '`, join(dir, "other"));
-    assert.notEqual(failed.status, 0);
-    assert.match(gitError(failed.stdout), /^fatal: repository .* does not exist$/);
-    assert.notEqual(run(`--upload-pack=touch ${dir}/pwned`, join(dir, "other")).status, 0);
-    assert.notEqual(run(`ext::sh -c touch% ${dir}/pwned`, join(dir, "other")).status, 0);
-    assert.deepEqual(readdirSync(dir).sort(), ["check outs", "it's.git"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  // bb runs it in the person's own shell: zsh on macOS, bash on most Linux machines.
+  const shells = ["/bin/sh", "/bin/bash", "/bin/zsh"].filter((shell) => existsSync(shell));
+  for (const shell of shells) {
+    const dir = mkdtempSync(join(tmpdir(), "bb-link-clone-"));
+    try {
+      execFileSync("git", ["init", "-q", "--bare", join(dir, "it's.git")]);
+      const target = join(dir, "check outs", "it's here");
+      mkdirSync(`${target}.cloning-old`, { recursive: true });
+      const run = (url: string, path: string) => spawnSync(shell, ["-c", cloneCommand(url, path)], { encoding: "utf8" });
+      assert.equal(run(join(dir, "it's.git"), target).status, 0);
+      assert.deepEqual(readdirSync(join(dir, "check outs")), ["it's here"]);
+      writeFileSync(join(target, "kept"), "");
+      assert.equal(run("/nope", target).status, 0, "a finished clone is left alone");
+      assert.equal(existsSync(join(target, "kept")), true);
+      const failed = run(`/nope'; touch ${dir}/pwned; '`, join(dir, "other"));
+      assert.notEqual(failed.status, 0);
+      assert.match(gitError(failed.stdout), /^fatal: repository .* does not exist$/);
+      assert.notEqual(run(`--upload-pack=touch ${dir}/pwned`, join(dir, "other")).status, 0);
+      assert.notEqual(run(`ext::sh -c touch% ${dir}/pwned`, join(dir, "other")).status, 0);
+      assert.deepEqual(readdirSync(dir).sort(), ["check outs", "it's.git"], shell);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
