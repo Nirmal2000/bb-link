@@ -26,7 +26,7 @@ You report with `bb project-setup`. The person sees those reports on a status pa
 5. **Do not weaken `verify.sh`** to make it pass. Fix the cause.
 6. **Leave the person's work alone.** No reset, stash, clean or branch switch, and no edits outside `setup/` unless the project itself is broken. If it is, report what you found; do not push it.
 7. Commit `setup/` only with `bb project-setup publish`.
-8. **The project's own rules come first.** They are in the message that started you and under `## Rules` in `SETUP.md`. They hold for your commands and for every script in `setup/`. Never remove or loosen them.
+8. **The project's own rules come first.** They are in the message that started you and under `## Rules` in `SETUP.md`. They hold for your commands and for every script in `setup/`. Where they rule out a step below, leave that step out and go on; `block` only when nothing useful is left without it. Never remove or loosen them.
 
 ## Prepare a project
 
@@ -43,6 +43,7 @@ The project works on this machine. Write down how to make that true elsewhere.
 5. Write `setup/verify.sh` with the same header:
    - First check that each required secret file exists. If one does not, print `missing secret file: <path>` and exit 1.
    - Run the real build, then the smallest check that shows the project runs, such as starting it and requesting one page. Stop whatever it starts.
+   - If the project's rules forbid running it, the build alone is the check. Say so in `SETUP.md`; `verify.sh` then passes on a good build and the machine counts as ready.
    - No network services beyond what the project needs, no prompts, and no output of secret values.
 6. Write `setup/SETUP.md`: the rules you were given, word for word under `## Rules`, then requirements (OS, tools, versions), order, pitfalls, and a "What failed before" list. Short and factual.
 7. Prove it: run `bash setup/setup.sh` twice, then `bash setup/verify.sh`. All three must exit 0.
