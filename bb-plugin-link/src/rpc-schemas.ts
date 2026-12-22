@@ -78,7 +78,7 @@ export const linkRpcContract = defineRpcContract({
   },
   "threads.linked": {
     input: none,
-    output: z.object({ threads: z.array(threadStateSchema) }),
+    output: z.object({ threads: z.array(threadStateSchema), sections: z.array(z.string()).optional() }),
   },
   "threads.state": {
     input: z.object({ threadId: z.string() }),

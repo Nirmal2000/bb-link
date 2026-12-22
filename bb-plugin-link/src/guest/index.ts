@@ -252,7 +252,7 @@ interface InputBlock {
   sizeBytes?: number | undefined;
 }
 
-const TOO_LARGE = `Files sent to a shared thread can be ${MAX_FILES_BYTES / 1024 / 1024} MB together.`;
+const TOO_LARGE = `Files in one message to a shared thread can be ${MAX_FILES_BYTES / 1024 / 1024} MB together at most.`;
 
 /** Why a message's files cannot go to the thread's owner. */
 export function fileRefusal(blocks: readonly InputBlock[]): string | null {
