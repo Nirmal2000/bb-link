@@ -22,6 +22,8 @@ export interface RelayOptions {
   githubClientId?: string;
   /** Replaces the HTTP calls to GitHub in tests. */
   githubFetch?: Fetch;
+  /** Only these logins may sign in and connect. Unset: anyone. */
+  allowedLogins?: readonly string[];
   log?: Log;
   /** How often to ping. A connection that sends nothing for 2.5 intervals is cut. */
   pingIntervalMs?: number;
@@ -51,16 +53,34 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   const hub = new Hub(store, log);
   const github = githubClientId ? new GitHubSignIn(githubClientId, options.githubFetch) : null;
 
+  const allowed = options.allowedLogins ? new Set(options.allowedLogins.map((login) => login.toLowerCase())) : null;
+  const mayUse = (login: string) => allowed === null || allowed.has(login.toLowerCase());
+
   const signIn = (user: RelayUser) => {
+    if (!mayUse(user.login)) {
+      log("sign_in_refused", { user: user.id });
+      throw new HttpError(403, `${user.login} is not on this relay's list of people`);
+    }
     const token = store.issueToken(store.upsertUser(user).id);
     log("signed_in", { user: user.id });
     return { token, user };
   };
 
+  const live = new Set<{ socket: WebSocket; token: string }>();
+
   async function route(request: IncomingMessage): Promise<unknown> {
     const path = (request.url ?? "/").split("?")[0];
     const call = `${request.method} ${path}`;
-    if (call === "GET /healthz") return { ok: true, protocolVersion: PROTOCOL_VERSION };
+    if (call === "GET /healthz") {
+      return { ok: true, protocolVersion: PROTOCOL_VERSION, auth: { dev: devAuth, github: github !== null } };
+    }
+    if (call === "POST /auth/signout") {
+      const token = bearerToken(request);
+      if (!token || !store.revokeToken(token)) throw new HttpError(401, "Not signed in");
+      for (const connection of live) if (connection.token === token) connection.socket.close(1008, "signed out");
+      log("signed_out");
+      return {};
+    }
     if (call === "POST /auth/dev" && devAuth) {
       const { login, name } = await readBody(request);
       if (typeof login !== "string" || !DEV_LOGIN.test(login)) throw new HttpError(400, `"login" must match ${DEV_LOGIN.source}`);
@@ -103,15 +123,18 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
     socket.on("error", () => socket.destroy());
     if ((request.url ?? "").split("?")[0] !== "/ws") return refuse(socket, "404 Not Found");
-    const token = /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+    const token = bearerToken(request);
     const user = token ? store.userByToken(token) : undefined;
-    // Dev sign-ins left in a database must not work once the relay runs with real sign-in.
-    if (!user || (!devAuth && user.id.startsWith(DEV_USER_PREFIX))) return refuse(socket, "401 Unauthorized");
-    sockets.handleUpgrade(request, socket, head, (ws) => connected(ws, request, user));
+    // Dev sign-ins left in a database must not work once the relay runs with real sign-in,
+    // nor those of people since taken off the list.
+    if (!token || !user || !mayUse(user.login) || (!devAuth && user.id.startsWith(DEV_USER_PREFIX))) return refuse(socket, "401 Unauthorized");
+    sockets.handleUpgrade(request, socket, head, (ws) => connected(ws, request, user, token));
   });
 
-  function connected(socket: WebSocket, request: IncomingMessage, user: RelayUser): void {
+  function connected(socket: WebSocket, request: IncomingMessage, user: RelayUser, token: string): void {
     const connection: Connection = { socket, user, nodeId: null };
+    const session = { socket, token };
+    live.add(session);
     log("connected", { user: user.id });
 
     const helloTimer = setTimeout(() => {
@@ -138,6 +161,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
     socket.on("close", (code) => {
       clearTimeout(helloTimer);
       clearInterval(pingTimer);
+      live.delete(session);
       hub.disconnected(connection);
       log("disconnected", { user: user.id, node: connection.nodeId, code });
     });
@@ -175,6 +199,10 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
     log("stopped");
   }
   return { port, url: `http://${host}:${port}`, close: () => (closing ??= close()) };
+}
+
+function bearerToken(request: IncomingMessage): string | undefined {
+  return /^Bearer (\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 }
 
 function refuse(socket: Duplex, status: string): void {

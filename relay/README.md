@@ -33,6 +33,7 @@ curl -X POST http://127.0.0.1:48900/auth/dev -d '{"login":"alice"}'
 | `RELAY_DB` | `./relay.db` | SQLite file (`-wal` and `-shm` files appear next to it) |
 | `GITHUB_CLIENT_ID` | none | Turns on GitHub sign-in |
 | `RELAY_AUTH` | none | `dev` turns on test sign-in. Cannot be combined with `GITHUB_CLIENT_ID` |
+| `RELAY_ALLOWED_LOGINS` | none | Comma-separated logins, e.g. `alice,bob`. Only they can sign in, and a person taken off the list can no longer connect after a restart. Unset or empty: anyone |
 
 ## Set up the GitHub OAuth app
 
@@ -41,7 +42,7 @@ curl -X POST http://127.0.0.1:48900/auth/dev -d '{"login":"alice"}'
 3. Register the app, then tick **Enable Device Flow** and save.
 4. Copy the client ID into `GITHUB_CLIENT_ID`. No client secret is needed.
 
-Anyone with a GitHub account can sign in. They see nothing until someone shares with them.
+Anyone with a GitHub account can sign in, unless `RELAY_ALLOWED_LOGINS` is set. They see nothing until someone shares with them.
 
 ## Run on a VPS
 

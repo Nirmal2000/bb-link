@@ -178,6 +178,10 @@ export class Store {
     this.#run("INSERT INTO tokens (hash, user_id, created_at) VALUES (?, ?, ?)", hashToken(token), userId, Date.now());
     return token;
   }
+  /** False if there was no such token. */
+  revokeToken(token: string): boolean {
+    return this.#run("DELETE FROM tokens WHERE hash = ?", hashToken(token));
+  }
   userByToken(token: string): RelayUser | undefined {
     return this.#get(`SELECT ${USER} FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?`, hashToken(token));
   }
