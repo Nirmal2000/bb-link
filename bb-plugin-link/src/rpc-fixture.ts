@@ -147,7 +147,47 @@ const LENA = person(
   "Lena Fischer",
   "https://avatars.githubusercontent.com/u/9919?v=4",
 );
+const SAM = person("u_sam", "sam-okafor", "Sam Okafor");
 const EVERYONE = [ADA, TOM, PRIYA, LENA];
+/** ADA hosts, ME sits in the middle, every third person has a picture. */
+const CROWD = [
+  ADA,
+  ...[
+    "Tom Becker",
+    "Priya Shah",
+    "Lena Fischer",
+    "Sam Okafor",
+    "Mei Tanaka",
+    "Jonas Lindqvist",
+    "Maximiliana Featherstonehaugh-Villanueva",
+    "Omar Haddad",
+    "Chloe Dubois",
+    "Rafael Souza",
+    "Ingrid Solberg",
+    "Kofi Mensah",
+    "Yuki Mori",
+    "Elena Petrova",
+    "Liam Walsh",
+    "Aisha Khan",
+    "Mateo Garcia",
+    "Hannah Schulz",
+    "Noah Cohen",
+    "Zuri Achieng",
+    "Ivan Horvat",
+    "Grace Kim",
+    "Arjun Rao",
+  ].map((name, index) =>
+    person(
+      `u_crowd${index}`,
+      name.toLowerCase().replace(/[^a-z]+/g, "-"),
+      name,
+      index % 3 === 1
+        ? `https://avatars.githubusercontent.com/u/${index + 1}?v=4`
+        : null,
+    ),
+  ),
+];
+CROWD.splice(5, 0, ME);
 
 export function registerFixtureRpc(bb: BbPluginApi): void {
   const publish = (event: LinkChangedEvent) =>
@@ -206,7 +246,18 @@ export function registerFixtureRpc(bb: BbPluginApi): void {
           shareId: "s_on",
           shareKind: "thread",
           host: ADA,
-          people: [ADA, ME, TOM, PRIYA, LENA],
+          people: [ADA, ME, TOM, PRIYA, LENA, SAM],
+          hostOnline: true,
+          canManage: false,
+        });
+      } else if (thread.title === "Migrate the data warehouse") {
+        next.set(thread.id, {
+          ...base,
+          role: "mirror",
+          shareId: "s_crowd",
+          shareKind: "thread",
+          host: ADA,
+          people: CROWD,
           hostOnline: true,
           canManage: false,
         });

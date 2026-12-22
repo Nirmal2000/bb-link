@@ -1,21 +1,25 @@
-Keep a todo list beside the work it belongs to, in the sidebar and in
-your agent threads.
+Work in the same thread as someone who runs their own bb, without either of you
+giving up your own setup.
 
 ## What you get
 
-- An **Example todos** page in the left sidebar that adds, completes, and
-  removes todos.
-- A `bb link` command that does the same from a terminal.
-- Live updates, so a change made in one place reaches every open page at once.
+- **Share thread** in every thread's menu. The other person sees the thread in
+  their own sidebar and can read it live, write in it, and answer its questions.
+- Pictures of the people on each shared thread, right on its sidebar row. Hover
+  them for the full list.
+- Author names on messages other people wrote.
+- A **Sharing** page for invites, and a command to share a whole project.
 
 ## How it works
 
-The todos live in this plugin's own storage on the BB server, one list per
-installation. Nothing leaves the machine, and the plugin needs no account, API
-key, or external service.
+A shared thread runs on the machine of the person who shared it. Everyone's bb
+connects to a relay, which passes thread traffic along without storing it. That
+traffic is not end-to-end encrypted, so whoever runs the relay could read it in
+passing. When the host's bb is offline, the thread stays readable and its
+message box is locked.
 
-## For agents
+## Settings
 
-The bundled skill tells an agent to read the list with `bb link list`, add
-one todo at a time with `bb link add`, and close finished work with
-`bb link done`.
+- **Account**: the relay to use, and signing in or out.
+- **People in the sidebar**: pictures at the right of the thread row, or
+  pictures and names under the title.

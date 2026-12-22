@@ -5,6 +5,7 @@ import { displayName, initials, personColor } from "./people";
 
 const SIZES = {
   xs: "size-4 text-[7px]",
+  list: "size-5 text-[8px]",
   sm: "size-6 text-[10px]",
   md: "size-8 text-xs",
 };
