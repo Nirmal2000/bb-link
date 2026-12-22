@@ -20,7 +20,7 @@ bb plugin install "git:https://git.example.com/bb-link.git@master" --subdirector
 
 Or from a copy on your disk. Here you fetch the dependencies yourself; without
 them the install fails with `Could not resolve "@radix-ui/react-slot"`.
-This needs Node and npm.
+This needs Node and npm (Ubuntu's own `nodejs` package comes without npm).
 
 ```sh
 cd bb-link
@@ -33,7 +33,7 @@ bb plugin install ./bb-plugin-project-setup
 Keep that folder: bb runs the plugins from it.
 
 bb asks you to confirm, because a plugin is code that runs inside your bb and
-can read its data.
+can read its data. In a script, or over ssh without a terminal, add `--yes`.
 
 ### 2. Sign in
 
@@ -49,7 +49,23 @@ From a terminal: `bb link sign-in https://relay.example.com`, then
 If it says "… is not on this relay's list of people", ask the person who runs
 the relay to add your GitHub login.
 
-### 3. Share
+### 3. Joining a project
+
+When someone shares a project, your bb clones it, writes its secret files and
+starts an agent that sets it up. The clone goes to `checkouts/<project>` in bb's
+data folder, `~/.bb` unless you start bb with `--data-dir`.
+
+Nobody is there to type a password during the clone, so
+`GIT_TERMINAL_PROMPT=0 git ls-remote <address>` has to work on your machine for a
+private repository. If it does not, set up git for that host (an ssh key without
+a prompt, or `gh auth setup-git` for GitHub over https), then
+`bb link project-retry <project-id>`.
+
+The agent has full access to the machine. On a server that also runs other
+things, ask the project's owner for rules in `setup/SETUP.md` first
+(`bb project-setup prepare --rules`).
+
+### 4. Share
 
 Open a thread's menu, choose **Share thread**, then **Add a person…** and enter
 their GitHub login. They have to have signed in to the relay once. The first
