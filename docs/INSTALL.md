@@ -33,9 +33,9 @@ first share from a new person waits on your home page until you accept it.
 
 ## If a shared project does not clone
 
--  Your machine needs git access to that
-  project's repository without a password prompt. For GitHub, `gh auth login`
-  and `gh auth setup-git` do it. Then run `bb link project-retry <project-id>`.
+Your machine needs git access to that project's repository without a password
+prompt. For GitHub, `gh auth login` and `gh auth setup-git` do it. Then run
+`bb link project-retry <project-id>`.
 
 ## Good to know
 
