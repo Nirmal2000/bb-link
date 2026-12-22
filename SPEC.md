@@ -96,7 +96,7 @@ tools/                      bbt, test-instance (throwaway bb copies).
 - **Mirror**: the local stand-in thread for a channel on a non-host node. It
   uses the plugin's own provider (`link`), placed in the bb server process.
 
-## Ground rules from the audit of bb 0.52.0 (source: ~/…/thr_h98zuiwjz3/bb-src)
+## Ground rules from the audit of bb 0.52.0 (source, read-only reference: ~/Desktop/bb-link-wt/bb-src)
 
 - A provider registered with `experimental_placement: "server"` and
   `experimental_serverBridge` gives threads that need no machine and no
