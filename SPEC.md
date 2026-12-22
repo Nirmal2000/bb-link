@@ -82,6 +82,7 @@ bb-plugin-link/             The sharing plugin (id: link). Server part + app par
   app.tsx, app/             UI: share menu, dialogs, author labels, composer lock,
                             sidebar styling.
 bb-plugin-project-setup/    The setup plugin (id: project-setup).
+docs/INSTALL.md             For people joining, and for whoever runs the relay.
 tools/                      bbt, test-instance (throwaway bb copies).
 ```
 
@@ -98,6 +99,25 @@ tools/                      bbt, test-instance (throwaway bb copies).
 - The key pair and the sign-in token are 0600 files in the plugin's own
   directory. The node id is one per relay account and survives a reinstall.
 - A person's own threads on another computer of theirs are not mirrored.
+- The relay address is not a bb setting. It is asked for first under Account,
+  checked, and kept in the plugin's key-value store.
+- The server tells the app why a copy is read-only (`ended`, `copying`); the
+  app adds "signed out" and "not connected" itself.
+- Sections the plugin made go away with their last thread and show no "New
+  thread" button. Sections it found are kept.
+
+## Decisions of the thread stream (`src/protocol/channel.ts`, version 2)
+
+- The whole history is copied, in parts of about 4 million characters, oldest
+  first: a bb thread only grows at its end. The copy remembers how far it got
+  and continues there. Nobody can send into it until it is complete.
+- Text that has to be cut says how much is missing, never silently.
+- A question the agent asks through bb's form is forwarded as a form and drawn
+  by the plugin's own renderer in the mirror. The first answer wins.
+- A run stopped on either side is recorded on both.
+- Files from a guest travel in 1 MB parts, 20 MB per message, and are attached
+  to the owner's message.
+- Warnings outside any turn stay on the owner's side; they can name local paths.
 
 ## Terms
 

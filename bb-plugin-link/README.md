@@ -5,37 +5,64 @@ Each person runs their own unmodified bb with this plugin and signs in to the
 same relay (`../relay`). The product and protocol are described in
 [`../SPEC.md`](../SPEC.md); this file covers the plugin.
 
-Status: the app half is complete against the RPC contract. The server half is
-still being built. It can host and mirror threads over the development hub, but
-sign-in, invites and project sharing are not connected to a relay yet. Until
-then, use the canned data below to see the whole interface.
+To install it and sign in, see [`../docs/INSTALL.md`](../docs/INSTALL.md).
+
+Threads are shared end to end. Sharing a whole project is being built; its page
+and command are here, its server half is not.
 
 ## What it adds to bb
 
 - **Share thread** in a thread's menu: people shared with before, and a dialog
   to add someone.
-- **People on thread rows**: up to four pictures at the right of the row, then
-  "+N"; a row too narrow for them shows one picture and "+N". You are not
-  pictured. Hover the pictures, or step to the row with Tab, to list everyone
-  on the thread, host first. Ten people show at a time and the rest scroll
-  (Page Up and Page Down from the keyboard). Escape closes the list.
+- **People on thread rows**: up to four pictures at the right edge of the row,
+  then "+N"; a row too narrow for them shows one picture and "+N". You are not
+  pictured. Hovering the row slides them left to make room for bb's buttons.
+  Hover the pictures, or step to the row with Tab, to list everyone on the
+  thread, host first. Escape closes the list.
 - **Author names** above messages written by other people.
-- **Offline host**: the row dims and the message box is locked, with a line
-  saying why.
+- **A shared thread is a real thread** in the other person's sidebar, in a
+  section named after the project and the owner. They can write, attach files,
+  stop a run, and answer approvals and questions. Sections the plugin made have
+  no **New thread** button and go away with their last thread.
+- **A line above the message box, and a locked box,** when a thread can only be
+  read: the owner stopped sharing, you are signed out, this bb is not connected
+  to the relay, the owner's bb is offline, or earlier messages are still being
+  copied.
 - **Sharing** page, invites on the home page, and a **Share project** command.
 
 ## Settings
 
-In Settings → Plugins → Link:
+In Settings, Plugins, Link:
 
-- **Account**: the relay address, sign-in and sign-out.
+- **Account**: the relay address first, then whichever sign-ins that relay
+  offers.
 - **People in the sidebar** (`sidebarPeople`): `right` (default) puts the
   pictures at the right of the row; `line` puts pictures and first names under
-  the title, which needs Organize → Rows → Metadata turned on in the sidebar.
+  the title, which needs Organize, Rows, Metadata turned on in the sidebar.
 
 ```
 bb plugin config link set sidebarPeople line
 ```
+
+`bb link --help` lists the terminal commands.
+
+## Limits
+
+- **History** is copied whole, oldest first, because bb can only add to the end
+  of a thread. 1,500 turns (10 MB) took 35 seconds between two bbs on one
+  computer. Sending waits until the copy is complete. A copy continues where it
+  stopped if either bb restarts.
+- **One message** of text is cut after 400,000 characters. **One tool output**
+  is cut by bb itself after 32,000. The copy says how much is missing.
+- **Files** in one message: 20 MB together. Other guests see their names only.
+- **Questions** asked through bb's question form reach guests. Forms of other
+  plugins do not; the owner answers those.
+- **Side chats** cannot be started from a shared thread. bb still shows the
+  button and then says so.
+- Your own threads on another computer of yours are not shown here.
+- Both sides need the same thread protocol version (`CHANNEL_PROTOCOL` in
+  `src/protocol/channel.ts`). If not, the log says "runs another version of the
+  link plugin" and nothing streams.
 
 ## Layout
 
