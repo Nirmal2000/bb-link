@@ -22,6 +22,7 @@
   "dependencies": {
     "@radix-ui/react-checkbox": "^1.4.2",
     "@radix-ui/react-slot": "^1.5.1",
+    "ws": "^8.23.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
@@ -30,6 +31,7 @@
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.18.2",
     "better-sqlite3": "^13.0.3",
     "cron-parser": "^5.5.0",
     "hono": "^4.11.9",
