@@ -14,8 +14,8 @@ You need bb 0.52 or newer. Your bb stays the normal one.
 From a git repository (use the address you were given):
 
 ```sh
-bb plugin install "git:https://git.example.com/bb-link.git@master" --subdirectory bb-plugin-link
-bb plugin install "git:https://git.example.com/bb-link.git@master" --subdirectory bb-plugin-project-setup
+bb plugin install "git:https://github.com/Nirmal2000/bb-link.git@master" --subdirectory bb-plugin-link
+bb plugin install "git:https://github.com/Nirmal2000/bb-link.git@master" --subdirectory bb-plugin-project-setup
 ```
 
 Or from a copy on your disk. Here you fetch the dependencies yourself; without
@@ -107,7 +107,7 @@ repository.
 
 ```sh
 sudo useradd --system --home /var/lib/bb-link-relay --create-home bb-link
-sudo git clone https://git.example.com/bb-link.git /opt/bb-link
+sudo git clone https://github.com/Nirmal2000/bb-link.git /opt/bb-link
 cd /opt/bb-link/relay && sudo npm ci --omit=dev
 ```
 
