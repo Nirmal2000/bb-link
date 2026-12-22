@@ -506,7 +506,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     }
     emit({ kind: "provider.warning", summary: reason, vouchedTurn: true });
     endTurn({ cutShort: true });
-    raised.clear();
+    dropRequests();
   }
 
   /* ── approvals and questions ── */
@@ -566,6 +566,8 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
         (result) => {
           if (local.closing || disposed) return;
           if (result.outcome === "submitted") {
+            // The answer would be lost; it is asked for again.
+            if (!isHostOnline()) return forgetRaised(entry.id, "answered while the host was away");
             local.answeredHere = true;
             return sendAnswer(entry.id, { kind: "user_answer", ...(result.value as object) });
           }
@@ -577,6 +579,16 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
           if (!local.closing && !disposed) forgetRaised(entry.id, errorText(error));
         },
       );
+  }
+
+  /** Requests in a turn end with it. A question that outlives turns stays, unless the thread is not shared any more. */
+  function dropRequests(): void {
+    for (const [id, local] of raised) {
+      if (local.close !== null && !closed && !ended) continue;
+      raised.delete(id);
+      local.closing = true;
+      local.close?.();
+    }
   }
 
   function forgetRaised(interactionId: string, reason: string): void {
@@ -833,7 +845,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   function cut(): void {
     if (turnOpen) endTurn({ cutShort: true });
     frozen = !isHostOnline();
-    raised.clear();
+    dropRequests();
     for (const message of store.waitingLocalMessages(threadId)) store.setLocalMessage(message.messageId, "shown");
   }
 }

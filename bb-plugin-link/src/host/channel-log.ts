@@ -25,7 +25,6 @@ export function createChannelLog(epoch: string) {
     version: () => v,
     state: () => state,
     has: (rowId: string) => rows.has(rowId),
-    firstRow: (): string | null => rows.keys().next().value ?? null,
 
     /** Takes the thread's current rows and state; returns what changed, or null. */
     update(nextRows: readonly WireRow[], nextState: ChannelState): BatchMessage | null {

@@ -97,9 +97,9 @@ test("attached files are named, their paths are not sent", () => {
 });
 
 test("notices about the owner's own sign-ins stay on the host", () => {
-  const warning = (title: string) =>
-    ({ ...base(title), kind: "system", systemKind: "operation", operationKind: "warning", title, detail: null, status: null }) as unknown as TimelineRow;
-  const wire = toWireRows([warning('MCP server "X" needs you to sign in again'), warning("Slow model")], none);
+  const warning = (title: string, turnId: string | null = "t1") =>
+    ({ ...base(title), turnId, kind: "system", systemKind: "operation", operationKind: "warning", title, detail: null, status: null }) as unknown as TimelineRow;
+  const wire = toWireRows([warning('MCP server "X" needs you to sign in again'), warning("Slow model"), warning("Unknown key in ~/.codex/config.toml", null)], none);
   assert.deepEqual(wire.map((row) => row.kind === "notice" && row.title), ["Slow model"]);
 });
 

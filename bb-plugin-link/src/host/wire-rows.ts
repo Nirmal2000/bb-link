@@ -139,8 +139,9 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
           : { ...base, kind: "notice", level: "compaction", title: row.title, detail: row.detail };
       case "warning":
       case "deprecation":
-        // Which services the owner's agent is signed in to is the owner's business.
-        if (/^MCP server "/u.test(row.title)) return null;
+        // How the owner's agent is set up and signed in is the owner's business.
+        // It says so when it starts, before a turn, and may name files there.
+        if (turnId === null || /^MCP server "/u.test(row.title)) return null;
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
       case "context-clear":
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
