@@ -92,6 +92,7 @@ export function createSetupService(
       threadId: null,
       note,
       failure: null,
+      lastCheck: null,
       reminded: false,
     });
     void work()

@@ -51,7 +51,9 @@ export function MachineRow({
       ? machine.failure
       : machine.status === "ready" && machine.verifiedAt !== null
         ? `Checked ${new Date(machine.verifiedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`
-        : machine.note;
+        : machine.status === "setting up"
+          ? machine.note
+          : null;
   const showOutput = machine.status === "failed" && machine.lastCheck?.passed === false;
 
   return (
@@ -77,7 +79,12 @@ export function MachineRow({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {threadId === null ? null : (
-            <Button variant="ghost" size="sm" onClick={() => navigate.toThread(threadId)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-sm:-ml-3"
+              onClick={() => navigate.toThread(threadId)}
+            >
               Open thread
             </Button>
           )}
