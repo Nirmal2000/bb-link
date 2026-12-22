@@ -5,6 +5,7 @@ import type { hostContract, Inspection, PublishResult } from "./host-contract.ts
 import {
   preparePrompt,
   REMINDER,
+  rulesIn,
   secretsArrivedMessage,
   setupPrompt,
   stepDoneMessage,
@@ -30,6 +31,8 @@ const CLONE_POLL_MS = 3_000;
 export interface SetUpOptions {
   /** Clone from here instead of the project's own git remote. */
   clone?: { gitRemoteUrl: string };
+  /** For this run, on top of the ones in setup/SETUP.md. */
+  rules?: string;
 }
 
 export interface CheckResult extends VerifyOutcome {
@@ -148,7 +151,11 @@ export function createSetupService(
     update(project.id, hostId, { threadId: thread.id, note: null });
   }
 
-  async function prepareProject(projectId: string, hostId: string): Promise<void> {
+  async function prepareProject(
+    projectId: string,
+    hostId: string,
+    rules?: string,
+  ): Promise<void> {
     if (await alreadyRunning(projectId, hostId)) return;
     const project = await bb.sdk.projects.get({ projectId });
     if (sourcePath(project, hostId) === null) {
@@ -156,7 +163,7 @@ export function createSetupService(
     }
     await requireOnline(hostId);
     begin(projectId, hostId, "prepare", "Starting", () =>
-      spawn(project, hostId, "prepare", preparePrompt(project.name)),
+      spawn(project, hostId, "prepare", preparePrompt(project.name, rules ?? null)),
     );
   }
 
@@ -179,7 +186,11 @@ export function createSetupService(
       const path = present ?? (await cloneOnto(project, hostId, remoteUrl!));
       const { hasBbEnvSetup } = await inspect(hostId, path);
       if (present === null && hasBbEnvSetup) await detachSource(projectId, hostId);
+      // In the prompt, so that an agent cannot start before it has read them.
+      const { text } = await host.call("notes", { path }, { hostId, timeoutMs: 130_000 });
+      const rules = [rulesIn(text), options.rules].filter((part) => part != null).join("\n\n");
       const prompt = setupPrompt({
+        rules: rules === "" ? null : rules,
         projectName: project.name,
         cloned: present === null,
         hasBbEnvSetup,

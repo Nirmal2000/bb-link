@@ -56,6 +56,32 @@ test("patterns mean what they mean in a .gitignore", async () => {
   assert.deepEqual(list.missing, ["absent.key"]);
 });
 
+test("exact paths are found without walking the rest of the checkout", async () => {
+  const listed = "/.env\n/config/app.json\n/certs/*.pem\n/keys/\nconfig/absent.json\n/tool/**/x.key\n";
+  const root = project(listed);
+  for (const path of [".env", "config/app.json", "certs/a.pem", "keys/deep/k", "tool/a/b/x.key"]) {
+    write(root, path, "x");
+  }
+  write(root, "packages/api/.env", "a leading slash names one file");
+  write(root, "packages/config/app.json", "x");
+  const trace = join(tempDir(), "trace");
+  process.env.GIT_TRACE2_EVENT = trace;
+  try {
+    const list = await listSecretFiles(root);
+    assert.deepEqual(
+      list.files.map((file) => file.path),
+      [".env", "certs/a.pem", "config/app.json", "keys/deep/k", "tool/a/b/x.key"],
+    );
+    assert.deepEqual(list.missing, ["config/absent.json"]);
+  } finally {
+    delete process.env.GIT_TRACE2_EVENT;
+  }
+  const events = fs.readFileSync(trace, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const walks = events.filter((event) => event.event === "start" && event.argv.includes("--others"));
+  assert.ok(walks.length > 0);
+  for (const { argv } of walks) assert.ok(argv.at(-1).startsWith(":(top,literal,icase)"), argv.join(" "));
+});
+
 test("no list, or an empty one, means no files", async () => {
   const root = repo();
   write(root, ".env", "A=1");

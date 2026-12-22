@@ -119,10 +119,16 @@ export function registerCli(bb: BbPluginApi, service: SetupService): void {
         }),
         prepare: cliCommand({
           summary: "Start an agent that writes setup/ where the project works",
-          options: where,
+          options: {
+            ...where,
+            rules: {
+              type: "string",
+              description: "What the agent must keep to; it also goes into setup/SETUP.md for every machine",
+            },
+          },
           async run({ options }, ctx) {
             const { projectId, hostId } = await target(options, ctx);
-            await service.prepareProject(projectId, hostId);
+            await service.prepareProject(projectId, hostId, options.rules);
             return reply(options.json, { started: true }, "Started.");
           },
         }),
@@ -134,15 +140,18 @@ export function registerCli(bb: BbPluginApi, service: SetupService): void {
               type: "string",
               description: "Git URL to clone when the project is not on the machine yet",
             },
+            rules: {
+              type: "string",
+              description: "What the agent must keep to in this run, besides the rules in setup/SETUP.md",
+            },
           },
           async run({ options }, ctx) {
             const { projectId, hostId } = await target(options, ctx);
             const url = options["clone-from"];
-            await service.setUpMachine(
-              projectId,
-              hostId,
-              url === undefined ? {} : { clone: { gitRemoteUrl: url } },
-            );
+            await service.setUpMachine(projectId, hostId, {
+              ...(url === undefined ? {} : { clone: { gitRemoteUrl: url } }),
+              ...(options.rules === undefined ? {} : { rules: options.rules }),
+            });
             return reply(options.json, { started: true }, "Started.");
           },
         }),

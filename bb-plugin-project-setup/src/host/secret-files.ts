@@ -34,22 +34,49 @@ export async function readPatterns(root: string): Promise<string[]> {
 async function untrackedMatches(
   root: string,
   exclude: string[],
+  patterns: readonly string[],
 ): Promise<string[]> {
-  const out = await git(["ls-files", "--others", "--ignored", ...exclude, "-z"], {
-    cwd: root,
-  });
+  const where = placesOf(patterns).map((place) => `:(top,literal,icase)${place}`);
+  const out = await git(
+    ["ls-files", "--others", "--ignored", ...exclude, "-z", "--", ...where],
+    { cwd: root },
+  );
   return splitNul(out);
 }
 
-export async function listSecretFiles(projectPath: string): Promise<SecretList> {
-  const root = await repoRoot(projectPath);
-  const patterns = await readPatterns(root);
-  const result: SecretList = { files: [], skipped: [], missing: [], tracked: [] };
+/**
+ * The files or folders the patterns can match in, so that git does not walk a
+ * whole checkout: with installed dependencies that is hundreds of thousands of
+ * files, and the list is looked at every few seconds. Empty when a pattern can
+ * match anywhere: one without a slash, or with a wildcard in its first part.
+ */
+function placesOf(patterns: readonly string[]): string[] {
+  const places: string[] = [];
+  for (const pattern of patterns) {
+    if (pattern.startsWith("!")) continue;
+    if (!pattern.replace(/\/$/u, "").includes("/")) return [];
+    const parts = pattern.split("/").filter((part) => part !== "");
+    const wild = parts.findIndex((part) => /[*?[\\]/u.test(part));
+    const place = parts.slice(0, wild === -1 ? undefined : wild).join("/");
+    if (place === "") return [];
+    places.push(place);
+  }
+  return places;
+}
+
+/** The files alone: what is wanted when it does not matter which pattern found nothing. */
+async function findSecretFiles(
+  root: string,
+  patterns: readonly string[],
+): Promise<Pick<SecretList, "files" | "skipped">> {
+  const result: Pick<SecretList, "files" | "skipped"> = { files: [], skipped: [] };
   if (patterns.length === 0) return result;
 
-  const matches = await untrackedMatches(root, [
-    `--exclude-from=${join(root, SECRETS_LIST)}`,
-  ]);
+  const matches = await untrackedMatches(
+    root,
+    [`--exclude-from=${join(root, SECRETS_LIST)}`],
+    patterns,
+  );
   if (matches.length > MAX_SECRET_FILES) {
     throw new Error(
       `${SECRETS_LIST} matches ${matches.length} files; the limit is ${MAX_SECRET_FILES}. Make its patterns narrower.`,
@@ -67,10 +94,17 @@ export async function listSecretFiles(projectPath: string): Promise<SecretList> 
       result.files.push({ path, size: stat.size, mode: stat.mode & 0o777 });
     }
   }
+  return result;
+}
 
+export async function listSecretFiles(projectPath: string): Promise<SecretList> {
+  const root = await repoRoot(projectPath);
+  const patterns = await readPatterns(root);
+  const found = await findSecretFiles(root, patterns);
+  const result: SecretList = { ...found, missing: [], tracked: [] };
   for (const pattern of patterns) {
     if (pattern.startsWith("!")) continue;
-    if ((await untrackedMatches(root, ["-x", pattern])).length > 0) continue;
+    if ((await untrackedMatches(root, ["-x", pattern], [pattern])).length > 0) continue;
     const tracked = await git(
       ["ls-files", "--cached", "--ignored", "-x", pattern, "-z"],
       { cwd: root },
@@ -99,7 +133,7 @@ export async function packSecretFiles(
   const root = await repoRoot(projectPath);
   const listed =
     paths === undefined
-      ? (await listSecretFiles(root)).files
+      ? (await findSecretFiles(root, await readPatterns(root))).files
       : await requestedFiles(root, paths);
   const files: SecretFile[] = [];
   const contents: Buffer[] = [];
@@ -351,7 +385,7 @@ async function replaceFile(target: string, entry: BundleEntry): Promise<void> {
 /** Values in the project's secret files, longest first. Host memory only. */
 export async function readSecretValues(projectPath: string): Promise<string[]> {
   const root = await repoRoot(projectPath);
-  const { files } = await listSecretFiles(root);
+  const { files } = await findSecretFiles(root, await readPatterns(root));
   const values = new Set<string>();
   for (const { path, size } of files) {
     if (size > 1024 * 1024) continue;

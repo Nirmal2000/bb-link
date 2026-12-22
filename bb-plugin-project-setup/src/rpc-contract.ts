@@ -53,6 +53,8 @@ export const projectStatusSchema = z.object({
 export type ProjectStatus = z.infer<typeof projectStatusSchema>;
 
 const target = z.object({ projectId: z.string(), hostId: z.string() }).strict();
+/** What the agent must keep to on this project; it comes before the skill. */
+const rules = z.string().trim().min(1).max(8000).optional();
 const started = z.object({ started: z.literal(true) });
 
 export const rpcContract = defineRpcContract({
@@ -73,10 +75,11 @@ export const rpcContract = defineRpcContract({
     }),
   },
   // These three start work and return; read the result from v1.getStatus.
-  "v1.prepareProject": { input: target, output: started },
+  "v1.prepareProject": { input: target.extend({ rules }), output: started },
   "v1.setUpMachine": {
     input: target.extend({
       clone: z.object({ gitRemoteUrl: z.string().min(1) }).strict().optional(),
+      rules,
     }),
     output: started,
   },
