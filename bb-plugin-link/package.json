@@ -9,6 +9,10 @@
     "bb": ">=0.52",
     "bbPluginSdk": ">=0.6.255"
   },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
   "bb": {
     "name": "Link",
     "description": "A BB plugin with an example todo list.",

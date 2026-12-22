@@ -57,6 +57,12 @@ export const THREAD_MIGRATIONS: string[] = [
      person TEXT NOT NULL,
      PRIMARY KEY (thread_id, seq)
    ) WITHOUT ROWID`,
+  `CREATE TABLE mirror_requests (
+     thread_id TEXT NOT NULL,
+     interaction_id TEXT NOT NULL,
+     local_id TEXT NOT NULL,
+     PRIMARY KEY (thread_id, interaction_id)
+   ) WITHOUT ROWID`,
 ];
 
 export interface HostedThread {
@@ -261,7 +267,7 @@ export function createThreadStore(db: BetterSqlite3.Database) {
     },
     removeMirror(threadId: string): void {
       db.transaction(() => {
-        for (const table of ["mirrors", "mirror_rows", "local_messages", "mirror_authors"]) {
+        for (const table of ["mirrors", "mirror_rows", "local_messages", "mirror_authors", "mirror_requests"]) {
           run(`DELETE FROM ${table} WHERE thread_id = ?`, threadId);
         }
       })();
@@ -314,6 +320,19 @@ export function createThreadStore(db: BetterSqlite3.Database) {
         "SELECT * FROM local_messages WHERE thread_id = ? AND state IN ('sending', 'accepted') ORDER BY created_at, rowid",
         threadId,
       ).map(localMessage);
+    },
+    /** The local approval or question that stands for one of the host's. */
+    localRequest(threadId: string, interactionId: string): string | null {
+      const row = get("SELECT local_id FROM mirror_requests WHERE thread_id = ? AND interaction_id = ?", threadId, interactionId);
+      return row === undefined ? null : String(row.local_id);
+    },
+    setLocalRequest(threadId: string, interactionId: string, localId: string): void {
+      run(
+        "INSERT OR REPLACE INTO mirror_requests (thread_id, interaction_id, local_id) VALUES (?, ?, ?)",
+        threadId,
+        interactionId,
+        localId,
+      );
     },
     setMirrorAuthor(threadId: string, seq: number, person: Person): void {
       run("INSERT OR REPLACE INTO mirror_authors (thread_id, seq, person) VALUES (?, ?, ?)", threadId, seq, JSON.stringify(person));

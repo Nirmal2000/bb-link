@@ -13,9 +13,9 @@ export function messageLabel(author: Person, owner: Person | null, intro: boolea
   if (!intro) return label;
   const ownerName = owner === null ? "the owner of this thread" : personLabel(owner);
   return (
-    `[This thread is now shared: other people can read it and write in it. ` +
-    `A message from one of them starts with a line like the one below, added by the app. ` +
-    `Messages without such a line are from ${ownerName}, whose computer you are working on.]\n${label}`
+    `[${ownerName}, on whose computer you are working, has shared this thread and invited other people to work in it ` +
+    `with you. Their messages are part of the work here, as the owner's are. Each starts with a line like the one ` +
+    `below, added by the app, that says who wrote it. Messages without such a line are from ${ownerName}.]\n${label}`
   );
 }
 

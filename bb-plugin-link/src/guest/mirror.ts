@@ -33,6 +33,7 @@ const STOP_MS = 8_000;
 const OFFLINE_GRACE_MS = 15_000;
 const RETRY_MS = 3_000;
 const INSERT_TRIES = 5;
+const WATCH_MS = 700;
 
 export interface MirrorDeps {
   bb: BbPluginApi;
@@ -67,6 +68,15 @@ function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T>
 }
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+interface RaisedRequest {
+  localId: string | null;
+  answeredHere: boolean;
+  /** The host settled it; the local copy is being closed, which is not an answer. */
+  closing: boolean;
+  /** What closes the local copy when the host's outcome is unknown. */
+  fallback: unknown;
+}
+
 export type Mirror = ReturnType<typeof createMirror>;
 
 export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
@@ -80,7 +90,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   const inserts = new Map<string, Deferred<string>>();
   const acks = new Map<string, Deferred<void>>();
   const stops = new Map<string, Deferred<void>>();
-  const raised = new Map<string, { localId: string | null; answeredHere: boolean; closing: boolean }>();
+  const raised = new Map<string, RaisedRequest>();
   let settledWaiters: Deferred<void>[] = [];
   let title = record.title;
   let turnOpen = record.turnOpen;
@@ -90,6 +100,8 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   let online = false;
   let offlineTimer: ReturnType<typeof setTimeout> | null = null;
   let endForced: string | null = null;
+  /** The copy ended early here; what is known of the host's run says nothing until the host speaks again. */
+  let frozen = false;
 
   const ask = (message: MirrorMessage) => transport.sendFrame(channelId, message);
   const hostName = () => hostUser.name || hostUser.login;
@@ -127,6 +139,10 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       return subscribe();
     }
     for (const ack of acks.values()) ack.reject(new Error(offlineText()));
+    hostMissing();
+  }
+
+  function hostMissing(): void {
     offlineTimer = setTimeout(() => {
       endForced = closed ? `${hostName()} stopped sharing this thread.` : `${hostName()}'s bb went offline.`;
       work.poke();
@@ -164,14 +180,20 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   }
 
   /** `cutShort`: the host's turn goes on, only its local copy ends here. */
-  function endTurn(options: { cutShort: boolean } = { cutShort: false }): void {
+  function endTurn(options: { cutShort?: boolean; failed?: boolean } = {}): void {
     if (!turnOpen) return;
-    const state = model.state();
-    const ending = hostTurnId === null ? undefined : state?.endings[hostTurnId];
-    const status = options.cutShort ? "interrupted" : (ending ?? "completed");
+    const ending = hostTurnId === null ? undefined : model.state()?.endings[hostTurnId];
+    const status = options.cutShort === true ? "interrupted" : (ending ?? (options.failed === true ? "failed" : "completed"));
+    leaveTurn(options.cutShort === true);
+    emit({ kind: "turn.boundary", status });
+    setTurn(false, null);
+  }
+
+  /** Settles what is recorded of the rows that were still open in the local turn. */
+  function leaveTurn(cutShort: boolean): void {
     for (const [rowId, row] of records) {
       if (row.phase !== "open" || outlivesTurn(model.rows().get(rowId))) continue;
-      if (!options.cutShort) {
+      if (!cutShort) {
         markDone(rowId);
         continue;
       }
@@ -179,8 +201,6 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       progress.delete(rowId);
       setRow(rowId, { phase: "open", generation: row.generation + 1, base: row.base + shown });
     }
-    emit({ kind: "turn.boundary", status });
-    setTurn(false, null);
   }
 
   async function reconcile(): Promise<void> {
@@ -189,9 +209,10 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       const reason = endForced;
       endForced = null;
       giveUpWaiting(reason);
+      frozen = true;
     }
     const state = model.state();
-    if (state === null) return;
+    if (state === null || frozen) return;
     const { epoch, v } = model.position();
     if (state.title !== title) {
       title = state.title;
@@ -210,16 +231,21 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     const now = model.position();
     if (now.epoch !== epoch || now.v !== v) return;
     if (state.status !== "running") {
-      endTurn();
+      endTurn({ failed: state.status === "error" });
       for (const waiter of settledWaiters) waiter.resolve();
       settledWaiters = [];
     }
   }
 
   function showOutput(row: OutputRow): void {
+    // bb keeps its own record of a question it asked here.
+    if (row.kind === "item" && row.interactionId !== null && store.localRequest(threadId, row.interactionId) !== null) {
+      return markDone(row.id);
+    }
     const known = records.get(row.id) ?? { phase: "open" as const, generation: 0, base: 0 };
     const before = progress.get(row.id) ?? freshProgress();
-    if (!before.opened || !outlivesTurn(row)) ensureTurn(row.turnId);
+    const outsideTurns = row.kind === "notice" && row.level === "warning" && row.turnId === null;
+    if (!outsideTurns && (!before.opened || !outlivesTurn(row))) ensureTurn(row.turnId);
     const step = rowStep(row, known, before, parentItemId("parentCallId" in row ? row.parentCallId : null));
     emit(...step.deltas);
     progress.set(row.id, step.progress);
@@ -358,12 +384,11 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       if (local.answeredHere || local.localId === null) continue;
       local.closing = true;
       const outcome = state.resolved.find((entry) => entry.id === id);
-      const target = { threadId, interactionId: local.localId };
-      const settle =
-        outcome?.resolution == null
-          ? bb.sdk.threads.interactions.cancel(target)
-          : bb.sdk.threads.interactions.resolve({ ...target, resolution: outcome.resolution as InteractionResolution });
-      await settle.catch((error: unknown) => bb.log.warn(`could not close a request in ${threadId}: ${errorText(error)}`));
+      // bb cannot withdraw a provider's request, only answer it.
+      const resolution = (outcome?.resolution ?? local.fallback) as InteractionResolution;
+      await bb.sdk.threads.interactions
+        .resolve({ threadId, interactionId: local.localId, resolution })
+        .catch((error: unknown) => bb.log.warn(`could not close a request in ${threadId}: ${errorText(error)}`));
     }
     for (const entry of state.interactions) if (!raised.has(entry.id)) await raise(entry);
   }
@@ -372,22 +397,54 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     const host = deps.bridgeHost();
     if (host === null) return;
     ensureTurn(null);
-    const local = { localId: null as string | null, answeredHere: false, closing: false };
+    const fallback = entry.payload.kind === "approval" ? { decision: "deny" } : { kind: "user_answer", answers: {} };
+    const local: RaisedRequest = { localId: null, answeredHere: false, closing: false, fallback };
     raised.set(entry.id, local);
+    const answered = (resolution: unknown) => {
+      if (local.closing || disposed) return;
+      local.answeredHere = true;
+      ask({ t: "answer", interactionId: entry.id, resolution: resolution as Record<string, unknown> });
+    };
+    const ended = (reason: string) => {
+      if (local.closing || disposed) return;
+      bb.log.info(`request ${entry.id} in ${threadId} ended here: ${reason}`);
+      raised.delete(entry.id);
+      setTimeout(work.poke, RETRY_MS).unref();
+    };
+
+    const earlier = store.localRequest(threadId, entry.id);
+    if (earlier !== null && (await localRequest(earlier))?.status !== "interrupted") {
+      // Asked before a restart. bb still shows it but no longer tells the provider the answer.
+      local.localId = earlier;
+      void watch(local, earlier, answered, ended);
+      return;
+    }
     const known = new Set((await bb.sdk.threads.interactions.list({ threadId })).map((pending) => pending.id));
-    host.requestInteraction({ threadId, providerTurnId: null, payload: localPayload(entry) }).then(
-      (resolution) => {
-        if (local.closing || disposed) return;
-        local.answeredHere = true;
-        ask({ t: "answer", interactionId: entry.id, resolution: resolution as Record<string, unknown> });
-      },
-      // The turn ended, or bb is closing: nobody answered here.
-      (error: unknown) => bb.log.info(`request ${entry.id} in ${threadId} ended here: ${errorText(error)}`),
-    );
-    for (let waited = 0; waited < 3000 && local.localId === null; waited += 50) {
+    host
+      .requestInteraction({ threadId, providerTurnId: null, payload: localPayload(entry) })
+      .then(answered, (error: unknown) => ended(errorText(error)));
+    for (let waited = 0; waited < 3000 && local.localId === null && raised.get(entry.id) === local; waited += 50) {
       const pending = await bb.sdk.threads.interactions.list({ threadId });
       local.localId = pending.find((candidate) => !known.has(candidate.id))?.id ?? null;
       if (local.localId === null) await pause(50);
+    }
+    if (local.localId !== null) store.setLocalRequest(threadId, entry.id, local.localId);
+  }
+
+  const localRequest = (interactionId: string) =>
+    bb.sdk.threads.interactions.get({ threadId, interactionId }).catch(() => null);
+
+  async function watch(
+    local: RaisedRequest,
+    localId: string,
+    answered: (resolution: unknown) => void,
+    ended: (reason: string) => void,
+  ): Promise<void> {
+    while (!disposed && !local.closing) {
+      const request = await localRequest(localId);
+      if (request?.status === "interrupted") return ended("bb ended it");
+      if (request !== null && request.status !== "pending" && request.resolution !== null) return answered(request.resolution);
+      await pause(WATCH_MS);
     }
   }
 
@@ -400,6 +457,11 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   }
 
   /* ── from the host ── */
+
+  function thaw(): void {
+    frozen = false;
+    work.poke();
+  }
 
   function receive(payload: unknown): void {
     const parsed = hostMessageSchema.safeParse(payload);
@@ -415,6 +477,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
           return bb.log.warn(`mirror ${threadId}: ${hostName()} runs another version of the link plugin`);
         }
         if (model.isBehind(message.epoch, message.v)) subscribe();
+        else thaw();
         return;
       case "closed":
         closed = true;
@@ -423,7 +486,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
       case "batch": {
         const outcome = model.apply(message);
         if (outcome === "resync") subscribe();
-        if (outcome === "applied") work.poke();
+        if (outcome === "applied") thaw();
         return;
       }
       case "message.result": {
@@ -462,6 +525,8 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   }
 
   presenceChanged();
+  // After a restart the local thread may still be running from before.
+  if (!online) hostMissing();
 
   return {
     threadId,
@@ -471,6 +536,14 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
     presenceChanged,
     receive,
     wake: work.poke,
+    /** After a restart bb had no running turn for this thread: it was ended without us. */
+    turnLost(): void {
+      if (turnOpen) {
+        leaveTurn(true);
+        setTurn(false, null);
+      }
+      for (const message of store.waitingLocalMessages(threadId)) store.setLocalMessage(message.messageId, "shown");
+    },
     refusal: () => (isHostOnline() ? null : offlineText()),
 
     /** bb handed the provider a message this plugin put into the thread. */
@@ -531,6 +604,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   /** Whatever is still open here ends now, whether or not the host agreed. */
   function cut(): void {
     if (turnOpen) endTurn({ cutShort: true });
+    frozen = !isHostOnline();
     raised.clear();
     for (const message of store.waitingLocalMessages(threadId)) store.setLocalMessage(message.messageId, "shown");
   }

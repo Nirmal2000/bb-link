@@ -139,6 +139,9 @@ function toWireRow({ row, turnId, parentCallId }: FlatRow, context: WireContext,
           : { ...base, kind: "notice", level: "compaction", title: row.title, detail: row.detail };
       case "warning":
       case "deprecation":
+        // Which services the owner's agent is signed in to is the owner's business.
+        if (/^MCP server "/u.test(row.title)) return null;
+        return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
       case "context-clear":
         return { ...base, kind: "notice", level: "warning", title: row.title, detail: row.detail };
       default:
@@ -271,7 +274,10 @@ function workShape(row: WorkRow): { shape: ItemShape; output?: string } | null {
         output: row.questions
           .map((question) => {
             const answer = row.answers?.[question.id];
-            const given = answer === undefined ? [] : [...answer.selected, ...(answer.freeText === undefined ? [] : [answer.freeText])];
+            const labels = (answer?.selected ?? []).map(
+              (value) => question.options?.find((option) => option.value === value)?.label ?? value,
+            );
+            const given = answer?.freeText === undefined ? labels : [...labels, answer.freeText];
             return `${question.prompt}\n${given.length === 0 ? "(no answer)" : given.join(", ")}`;
           })
           .join("\n\n"),

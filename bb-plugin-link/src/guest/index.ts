@@ -55,14 +55,26 @@ export function createGuest(deps: GuestDeps): GuestSide {
   const mirrors = new Map<string, Mirror>();
   const creating = new Map<string, Promise<string>>();
   let bridgeHost: experimental_PluginServerBridgeHost | null = null;
+  /** The bridge exists and bb has put back the turns that were open before a restart. */
+  let recovered = false;
   const byChannel = (channelId: string) => [...mirrors.values()].find((mirror) => mirror.channelId === channelId);
-  const mirrorDeps: MirrorDeps = { ...deps, bridgeHost: () => bridgeHost };
+  const mirrorDeps: MirrorDeps = { ...deps, bridgeHost: () => (recovered ? bridgeHost : null) };
 
   registerProvider(bb, (host) => {
     bridgeHost = host;
-    for (const mirror of mirrors.values()) mirror.wake();
+    recovered = false;
+    // bb always asks for recovery first; this only covers a bb that does not.
+    resumeSoon(host, 10_000);
     return createBridge(host);
   });
+
+  function resumeSoon(host: experimental_PluginServerBridgeHost, ms: number): void {
+    setTimeout(() => {
+      if (bridgeHost !== host || recovered) return;
+      recovered = true;
+      for (const mirror of mirrors.values()) mirror.wake();
+    }, ms).unref();
+  }
 
   const cleanups = [
     transport.onFrame((frame) => {
@@ -137,10 +149,13 @@ export function createGuest(deps: GuestDeps): GuestSide {
         if (thread !== null && thread.archivedAt === null) await mirror.stop();
         return {};
       },
-      recoverThreads: ({ threads }) =>
-        Promise.resolve({
-          inFlight: threads.map((thread) => thread.threadId).filter((threadId) => store.mirror(threadId) !== null),
-        }),
+      recoverThreads({ threads }) {
+        const running = new Set(threads.map((thread) => thread.threadId));
+        const known = store.mirrors().map((mirror) => mirror.threadId);
+        for (const threadId of known) if (!running.has(threadId)) open(threadId)?.turnLost();
+        resumeSoon(host, 50);
+        return Promise.resolve({ inFlight: known.filter((threadId) => running.has(threadId)) });
+      },
       dispose() {
         if (bridgeHost === host) bridgeHost = null;
       },

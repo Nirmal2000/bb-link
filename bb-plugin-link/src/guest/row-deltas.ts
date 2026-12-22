@@ -40,12 +40,16 @@ export function rowStep(
 
 function noticeDelta(row: Extract<WireRow, { kind: "notice" }>): ThreadDelta {
   if (row.level === "compaction") return { kind: "context.compacted" };
-  const detail = row.detail === null ? {} : { detail: row.detail };
-  if (row.level === "error") return { kind: "provider.error", message: row.title, ...detail };
+  if (row.level === "error") {
+    // bb draws one text of a provider error: its detail when it has one.
+    return row.detail === null || row.detail === row.title
+      ? { kind: "provider.error", message: row.title }
+      : { kind: "provider.error", message: row.title, detail: `${row.title}\n${row.detail}` };
+  }
   return {
     kind: "provider.warning",
     summary: row.title,
-    vouchedTurn: true,
+    vouchedTurn: row.turnId !== null,
     ...(row.detail === null ? {} : { details: row.detail }),
   };
 }
