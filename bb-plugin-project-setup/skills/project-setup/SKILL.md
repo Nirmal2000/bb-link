@@ -34,7 +34,7 @@ The project works on this machine. Write down how to make that true elsewhere.
 
 1. `bb project-setup progress "Studying the repo"`. Read the README, manifests, lockfiles, CI config, Dockerfiles, version files, and any `.bb-env-setup.sh` or `.worktreeinclude`.
 2. Find the untracked files it needs: `git status --ignored --porcelain`, then the code and config that load them. Leave out anything a script can regenerate (dependencies, build output, caches).
-3. Write `setup/secrets.txt`: one pattern per line in `.gitignore` syntax, relative to the repo root, `#` for comments. Prefer exact paths with a leading slash (`/.env`, `/config/credentials.json`), so a missing file can be named. If there are none, leave only a comment.
+3. Write `setup/secrets.txt`: one pattern per line in `.gitignore` syntax, relative to the repo root, `#` for comments. Prefer exact paths with a leading slash (`/.env`, `/config/credentials.json`), so a missing file can be named and nobody has to search the whole checkout for it. If there are none, leave only a comment.
 4. Write `setup/setup.sh`:
    - `#!/usr/bin/env bash`, `set -euo pipefail`, and `cd "$(dirname "$0")/.."`.
    - Check for each tool before installing it. Skip finished work. Never prompt.

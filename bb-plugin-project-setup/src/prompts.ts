@@ -20,7 +20,7 @@ export function preparePrompt(projectName: string, rules: string | null): string
   const extra =
     rules === null
       ? ""
-      : `\n\n${rulesText(rules)}\n\nWrite these rules, word for word, under the heading \`## Rules\` at the top of \`setup/SETUP.md\`: every other machine gets them from there.`;
+      : `\n\n${rulesText(rules)}\n\nWrite the rules, word for word but without this message around them, under the heading \`## Rules\` at the top of \`setup/SETUP.md\`: every other machine gets them from there.`;
   return `Prepare ${projectName} so that bb can set it up on other machines. The project works on this machine.
 
 ${SKILL} Do its "Prepare a project" part. Report through \`bb project-setup\`; you are done only when \`bb project-setup ready\` succeeds.${extra}`;
