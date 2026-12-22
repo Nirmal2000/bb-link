@@ -27,10 +27,11 @@ export function registerLinkCli(bb: BbPluginApi, { account, shares, links }: Con
       run: () => ({ account: account.status(), threads: shares.linked(), invites: shares.invites().length }),
     },
     "sign-in": {
-      usage: "<relay-url> [developer-username]",
+      usage: "<relay-url> [developer-username [name…]]",
       summary: "Sign in with GitHub, or by name on a developer relay",
       args: 1,
-      run: (relayUrl, login) => (login === undefined ? account.signInStart(relayUrl!) : account.signInDev(relayUrl!, login)),
+      run: (relayUrl, login, ...name) =>
+        login === undefined ? account.signInStart(relayUrl!) : account.signInDev(relayUrl!, login, name.join(" ") || undefined),
     },
     "sign-out": { usage: "", summary: "Sign out", args: 0, run: () => account.signOut() },
     share: { usage: "<thread-id> <username>", summary: "Share a thread with a person", args: 2, run: (id, login) => shares.share(id!, login!) },

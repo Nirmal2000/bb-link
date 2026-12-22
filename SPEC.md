@@ -76,13 +76,28 @@ bb-plugin-link/             The sharing plugin (id: link). Server part + app par
   src/relay-client.ts       Connection to the relay (reconnect, requests, frames).
   src/host/                 Owner side: stream a thread out, put remote messages in.
   src/guest/                Invited side: the "link" provider that mirrors a thread.
-  src/state/                Plugin's own storage: account, contacts, shares, authors.
+  src/control/              Account, relay connection, shares, invites; RPC and `bb link`.
+  src/state/                Plugin's own SQLite tables (migrations.ts is the one list).
   src/rpc-contract.ts       RPC between the app part and the server part.
   app.tsx, app/             UI: share menu, dialogs, author labels, composer lock,
                             sidebar styling.
 bb-plugin-project-setup/    The setup plugin (id: project-setup).
 tools/                      bbt, test-instance (throwaway bb copies).
 ```
+
+## Decisions of the control plane
+
+- The relay's lists are the truth. Pushes and `share.list`/`channel.list` fill
+  maps; `converge` (`src/control/shares.ts`) makes streams and mirrors match.
+- A mirror sits in the Personal project, in a sidebar section named
+  "<project> · <owner's first name>", one per owner and project. bb shows
+  sections in its default (chronological) organization only.
+- When sharing ends, the mirror is kept, marked ended: readable, sends refused.
+  Sharing the same thread again continues in that same copy. Deleting the copy
+  leaves the share.
+- The key pair and the sign-in token are 0600 files in the plugin's own
+  directory. The node id is one per relay account and survives a reinstall.
+- A person's own threads on another computer of theirs are not mirrored.
 
 ## Terms
 
