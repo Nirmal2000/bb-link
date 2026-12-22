@@ -140,6 +140,7 @@ async function start(t: TestContext, relay: TestRelay, login: string, on: Disk, 
       const join = projects.linked()[0]?.join;
       if (join !== undefined && join !== joins.at(-1)) joins.push(join);
     },
+    info() {},
     warn: (message) => void warnings.push(message),
     pace: 0.002,
   });

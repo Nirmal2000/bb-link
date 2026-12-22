@@ -72,6 +72,7 @@ export function createControl(
     me: () => account.me(),
     privateKey: () => vault.keys().privateKey,
     publish,
+    info: (message) => bb.log.info(message),
     warn,
   });
   const shares: Shares = createShares({

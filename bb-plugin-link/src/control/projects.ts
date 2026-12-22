@@ -82,6 +82,7 @@ export interface ProjectsDeps {
   me(): LinkPerson | null;
   privateKey(): string;
   publish(event: LinkChangedEvent): void;
+  info(message: string): void;
   warn(message: string): void;
   /** Tests shorten the waits. */
   pace?: number;
@@ -108,6 +109,7 @@ interface Worker {
 const person = ({ id, login, name, avatarUrl }: RelayUser): LinkPerson => ({ id, login, name, avatarUrl });
 const nameOf = (user: { name: string; login: string }) => user.name || user.login;
 const versionKey = (version: Version) => `${version.at} ${version.node} ${version.files}`;
+const stepOf = (link: Link) => (link.ended ? "ended" : link.error === null ? link.stage : `failed while in ${link.stage}: ${link.error}`);
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((entry, n) => entry === b[n]);
 
 export type Projects = ReturnType<typeof createProjects>;
@@ -130,7 +132,9 @@ export function createProjects(deps: ProjectsDeps) {
 
   function save(link: Link, changes: Partial<Link> = {}): void {
     if (disposed) return;
+    const before = stepOf(link);
     Object.assign(link, changes);
+    if (stepOf(link) !== before || !links.has(link.shareId)) deps.info(`project ${link.projectId}, share ${link.shareId}: ${stepOf(link)}`);
     links.set(link.shareId, link);
     store.saveProjectLink(link.shareId, link);
     announce();
