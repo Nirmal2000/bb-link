@@ -9,15 +9,26 @@
  * Versions: every change of a channel's state is one `batch` numbered `v`
  * within an `epoch` (one run of the host's plugin). A mirror that misses a
  * number asks again with `subscribe`.
+ *
+ * A snapshot holds the recent turns only. A mirror that lacks what came before
+ * them reads it with `history`, oldest first and one piece at a time: a bb
+ * thread can only grow at its end, so nothing newer is shown until then.
  */
 import { z } from "zod";
 
-export const CHANNEL_PROTOCOL = 1;
+export const CHANNEL_PROTOCOL = 2;
 
-/** Longest text of one row part. Longer text is cut in the middle by the host. */
+/** Longest tool output, diff or argument list of a row. The host cuts a longer one in the middle, visibly. */
 export const MAX_TEXT = 64_000;
+/** The same for what people and agents wrote. */
+export const MAX_PROSE = 400_000;
 /** A snapshot is split so that one frame's JSON stays near this size. */
 export const SNAPSHOT_PART_CHARS = 200_000;
+/** Files of one message, together. Below what the relay lets pile up for a slow receiver. */
+export const MAX_FILES_BYTES = 20 * 1024 * 1024;
+export const FILE_PART_BYTES = 1024 * 1024;
+/** About how much of the history the host sends for one request. */
+export const HISTORY_REPLY_CHARS = 4_000_000;
 
 export const personSchema = z.object({
   id: z.string(),
@@ -96,6 +107,8 @@ export const wireInteractionSchema = z.object({
   id: z.string(),
   /** bb's `PendingInteractionPayload`: approval, user_question or an extension kind. */
   payload: z.looseObject({ kind: z.string() }),
+  /** Asked beside the agent's turn, which may be over: the question outlives it. */
+  detached: z.boolean().optional(),
 });
 export type WireInteraction = z.infer<typeof wireInteractionSchema>;
 
@@ -136,6 +149,18 @@ export const hostMessageSchema = z.discriminatedUnion("t", [
     parts: z.number(),
     rows: z.array(wireRowSchema),
     state: channelStateSchema.nullable(),
+    /** The thread has rows before the first one here; `history` gives them. */
+    more: z.boolean(),
+  }),
+  z.object({
+    t: z.literal("history"),
+    /** The row before the first one here; null at the start of the thread. */
+    after: z.string().nullable(),
+    rows: z.array(wireRowSchema),
+    /** How the turns of these rows ended, as in the channel's state. */
+    endings: z.record(z.string(), z.enum(["failed", "interrupted"])),
+    /** more: the answer goes on. ask: ask for what follows. done: the snapshot's rows follow. */
+    then: z.enum(["more", "ask", "done"]),
   }),
   z.object({ t: z.literal("batch"), epoch: z.string(), v: z.number(), ...batchBody }),
   z.object({
@@ -162,6 +187,7 @@ export const hostMessageSchema = z.discriminatedUnion("t", [
 export type HostMessage = z.infer<typeof hostMessageSchema>;
 export type BatchMessage = Extract<HostMessage, { t: "batch" }>;
 export type SnapshotMessage = Extract<HostMessage, { t: "snapshot" }>;
+export type HistoryMessage = Extract<HostMessage, { t: "history" }>;
 
 export const mirrorMessageSchema = z.discriminatedUnion("t", [
   /** Start or resume. Without a known (epoch, v) the host answers with a snapshot. */
@@ -171,10 +197,23 @@ export const mirrorMessageSchema = z.discriminatedUnion("t", [
     epoch: z.string().nullable(),
     v: z.number(),
   }),
+  /** Asks for the rows that follow `after` (null: the first ones) up to where the snapshot starts. */
+  z.object({ t: z.literal("history"), after: z.string().nullable() }),
   z.object({
     t: z.literal("message"),
     messageId: z.string().min(1).max(100),
-    text: z.string().min(1).max(500_000),
+    text: z.string().max(500_000),
+    /** Attached files, sent before in `file` parts. */
+    files: z.array(z.string().min(1).max(100)).max(20).optional(),
+  }),
+  /** One part of a file that a following `message` attaches. Parts come in order. */
+  z.object({
+    t: z.literal("file"),
+    fileId: z.string().min(1).max(100),
+    name: z.string().min(1).max(500),
+    mimeType: z.string().max(200).nullable(),
+    sizeBytes: z.number().int().nonnegative(),
+    base64: z.string(),
   }),
   z.object({ t: z.literal("stop"), requestId: z.string() }),
   z.object({

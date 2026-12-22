@@ -31,6 +31,13 @@ export function shareMenuAction(
     };
 
   const share = link.threads.get(threadId);
+  if (share?.ended)
+    return {
+      ...base,
+      detail: `${displayName(share.host)} no longer shares this thread`,
+      disabled: true,
+      run: () => {},
+    };
   const joined = otherPeople(share?.people ?? [], link.account.me);
   const pending = share?.pending ?? [];
   const canManage = share?.canManage ?? true;

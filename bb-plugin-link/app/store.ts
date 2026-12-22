@@ -32,6 +32,8 @@ export type PeoplePlacement = "right" | "line";
 export interface LinkState {
   account: LinkAccountStatus | null;
   threads: ReadonlyMap<string, ThreadLinkState>;
+  /** Sidebar sections made for other people's threads. */
+  sections: readonly string[];
   projects: ReadonlyMap<string, ProjectLinkState>;
   invites: readonly LinkInvite[];
   contacts: readonly LinkPerson[];
@@ -42,6 +44,7 @@ export interface LinkState {
 let state: LinkState = {
   account: null,
   threads: new Map(),
+  sections: [],
   projects: new Map(),
   invites: [],
   contacts: [],
@@ -112,9 +115,10 @@ export const refetch = {
   contacts: () =>
     read("contacts.list", ({ people }) => setLinkState({ contacts: people })),
   threads: () =>
-    read("threads.linked", ({ threads }) =>
+    read("threads.linked", ({ threads, sections = [] }) =>
       setLinkState({
         threads: new Map(threads.map((entry) => [entry.threadId, entry])),
+        sections,
       }),
     ),
   projects: () =>

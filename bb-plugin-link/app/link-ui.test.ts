@@ -8,6 +8,7 @@ import { avatarStack, buildRowStyles, cssString } from "./row-styles";
 import { shareMenuAction } from "./share-menu";
 import { mountSidebarScript } from "./sidebar-script";
 import { getLinkState, setLinkState, type LinkState } from "./store";
+import { bannerText, troubleOf } from "./trouble";
 
 const person = (id: string, name = id): LinkPerson => ({
   id,
@@ -40,8 +41,10 @@ const link = (patch: Partial<LinkState> = {}): LinkState => ({
     me,
     pendingSignIn: null,
     devSignInAvailable: false,
+    githubSignInAvailable: true,
   },
   threads: new Map(),
+  sections: [],
   projects: new Map(),
   invites: [],
   contacts: [],
@@ -126,6 +129,19 @@ describe("row styles", () => {
     expect(decodeURIComponent(narrow)).toContain(">+2</text>");
     expect(decodeURIComponent(narrow)).not.toContain(">TB</text>");
   });
+  it("keeps no room at rest and hides New thread in shared sections only", () => {
+    const css = buildRowStyles(
+      [{ threadId: "thr_1", people: [ada], offline: false }],
+      new Map(),
+      true,
+      ["sec_1"],
+    );
+    expect(css).toMatch(/:not\(:hover,.*thr_1.*padding-right: 0/);
+    expect(css).toContain(
+      `[data-sidebar-section-id="sec_1"] button[aria-label^="New thread in "] { display: none; }`,
+    );
+    expect(buildRowStyles([], new Map(), true)).not.toContain("New thread");
+  });
   it("dims offline rows even when avatars are off", () => {
     const row = { threadId: "thr_1", people: [ada], offline: true };
     const css = buildRowStyles([row], new Map(), false);
@@ -133,6 +149,26 @@ describe("row styles", () => {
       `span:has(> a[data-sidebar-thread-id="thr_1"]) { opacity: 0.5; }`,
     );
     expect(css).not.toContain("svg+xml");
+  });
+});
+
+describe("why a thread can only be read", () => {
+  const account = link().account!;
+  const mirror = thread({ role: "mirror", host: ada });
+  it("blames whoever is really away", () => {
+    const off = { ...account, connected: false };
+    const out = { ...off, signedIn: false };
+    expect(troubleOf(mirror, account)).toBeNull();
+    expect(troubleOf(thread({ hostOnline: false }), off)).toBeNull();
+    expect(troubleOf({ ...mirror, hostOnline: false }, account)).toBe("host-offline");
+    expect(troubleOf({ ...mirror, hostOnline: false }, off)).toBe("disconnected");
+    expect(troubleOf({ ...mirror, hostOnline: false }, out)).toBe("signed-out");
+    expect(troubleOf({ ...mirror, hostOnline: false, ended: true }, off)).toBe("ended");
+    expect(troubleOf({ ...mirror, copying: true }, account)).toBe("copying");
+    expect(bannerText("ended", "Ada")).toBe(
+      "Ada is no longer sharing this thread. You can still read it.",
+    );
+    expect(bannerText("disconnected", "Ada")).not.toContain("Ada");
   });
 });
 

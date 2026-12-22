@@ -51,8 +51,9 @@ export function matchRemoteMessage<T extends { label: string; text: string }>(
   input: readonly InputPart[],
 ): T | null {
   const { label, text } = splitInput(input);
-  if (label === "") return null;
-  const sameLabel = waiting.filter((message) => label.includes(message.label));
+  // Without a label it can only be a message bb wrote from a remote person's answer.
+  if (label === "") return waiting.find((message) => message.label === "" && text.startsWith(message.text)) ?? null;
+  const sameLabel = waiting.filter((message) => message.label !== "" && label.includes(message.label));
   // The owner may edit a queued message, so its text need not match.
   return sameLabel.find((message) => message.text === text) ?? sameLabel[0] ?? null;
 }

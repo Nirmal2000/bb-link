@@ -209,6 +209,8 @@ export function control(me: Person, options: { db?: Database.Database; plane?: R
       threads.get(threadId) ?? (plane.mirrors.has(threadId) ? { title: "", projectId: "proj_personal", ordinary: false } : null),
     projectName: async () => "storefront",
     sectionFor: async (owner, projectName) => `${projectName}/${owner.login}`,
+    tidySections: async () => {},
+    sections: () => [],
     setNodes: (list) => void nodes.push(...list),
     me: () => signedIn.user,
     publish: (event) => void published.push(event.scope),

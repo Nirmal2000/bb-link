@@ -13,7 +13,7 @@ const CLOSE_MS = 1_000;
 export interface AccountDeps {
   vault: Vault;
   http: RelayHttp;
-  /** The relay address setting; "" when not set. */
+  /** The relay's address; "" when none was given yet. */
   relayUrl: { get(): string; set(url: string): Promise<void> };
   nodeId(relayUrl: string, userId: string): string;
   nodeName: string;
@@ -43,7 +43,7 @@ export function createAccount(deps: AccountDeps) {
   let signInError: string | null = null;
   let methods: { relayUrl: string; at: number; found: SignInMethods } | null = null;
 
-  /** The setting may point to another relay than the one signed in to; then nobody is signed in there. */
+  /** The address may point to another relay than the one signed in to; then nobody is signed in there. */
   const current = () => (session !== null && session.relayUrl === deps.relayUrl.get() ? session : null);
   const connected = () => open?.client.state === "online";
 
@@ -58,6 +58,7 @@ export function createAccount(deps: AccountDeps) {
       me,
       pendingSignIn: flow === null ? null : { userCode: flow.userCode, verificationUri: flow.verificationUri },
       devSignInAvailable: methods?.relayUrl === relayUrl && methods.found.dev,
+      githubSignInAvailable: methods?.relayUrl === relayUrl && methods.found.github,
       signInError,
     };
   }
@@ -69,7 +70,7 @@ export function createAccount(deps: AccountDeps) {
     methods = looking;
     // An unreachable relay keeps the last answer and is asked again later.
     looking.found = await deps.http.methods(relayUrl).catch(() => before);
-    if (methods === looking && looking.found.dev !== before.dev) deps.onChanged();
+    if (methods === looking && (looking.found.dev !== before.dev || looking.found.github !== before.github)) deps.onChanged();
   }
 
   /** Makes the connection match who is signed in. */
@@ -227,10 +228,16 @@ export function createAccount(deps: AccountDeps) {
       return status();
     },
 
-    /** The relay address setting was changed. */
-    async relayUrlChanged(): Promise<void> {
+    /** Checks that a relay answers at the address before it is remembered. */
+    async setRelay(relayUrlInput: string): Promise<LinkAccountStatus> {
+      const typed = normalizeRelayUrl(relayUrlInput);
+      const found = await deps.http.methods(typed);
+      if (!found.dev && !found.github) throw new LinkError("This relay offers no way to sign in. Ask the person who runs it.", "invalid");
+      const { relayUrl } = await begin(typed);
+      methods = { relayUrl, at: Date.now(), found };
       await connect();
       deps.onChanged();
+      return status();
     },
 
     /** Stays connected until the signal aborts. */

@@ -1,28 +1,31 @@
 import { useEffect, useRef } from "react";
 import { useComposer } from "@get-bb/plugin-sdk/app";
 import { Icon } from "@/components/ui/icon";
-import { firstName, isHostOffline } from "./people";
+import { firstName } from "./people";
 import { useLinkState } from "./store";
+import { bannerText, troubleOf } from "./trouble";
 
-export function HostOfflineBanner() {
+/** Says why a shared thread cannot be written to, and stops sending while that lasts. */
+export function ReadOnlyBanner() {
   const composer = useComposer();
-  const { threads } = useLinkState();
+  const { threads, account } = useLinkState();
   const state =
     composer.scope.kind === "thread"
       ? threads.get(composer.scope.threadId)
       : undefined;
-  const offline = isHostOffline(state);
+  const trouble = troubleOf(state, account);
+  const readOnly = trouble !== null;
   const banner = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!offline) return;
+    if (!readOnly) return;
     composer.setInputLock(true);
     return () => composer.setInputLock(false);
-  }, [composer, offline]);
+  }, [composer, readOnly]);
 
   // The lock only stops typing. Catch a waiting draft before bb submits it.
   useEffect(() => {
-    if (!offline) return;
+    if (!readOnly) return;
     const shell = banner.current?.closest("[data-promptbox-shell]");
     if (!shell) return;
     const inBox = (event: Event) =>
@@ -46,21 +49,20 @@ export function HostOfflineBanner() {
       window.removeEventListener("submit", stop, true);
       window.removeEventListener("keydown", stopSendKeys, true);
     };
-  }, [offline]);
+  }, [readOnly]);
 
-  if (!offline || !state) return null;
+  if (trouble === null || !state) return null;
   return (
     <div
       ref={banner}
-      data-link-host-offline=""
+      data-link-read-only=""
       role="status"
       className="flex items-center gap-2 px-3 py-2 text-xs text-muted-foreground"
     >
-      <Icon name="CloudOff" className="size-3.5 shrink-0" aria-hidden />
-      <span>
-        {firstName(state.host)}&apos;s bb is offline. You can read this thread;
-        sending resumes when they&apos;re back.
-      </span>
+      <Icon
+        name={trouble === "copying" ? "Spinner" : "CloudOff"}
+        className="size-3.5 shrink-0" aria-hidden />
+      <span>{bannerText(trouble, firstName(state.host))}</span>
     </div>
   );
 }

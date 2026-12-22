@@ -84,14 +84,15 @@ const main = (threadId: string) => `span:has(> ${link(threadId)})`;
 const ROW = ".bb-sidebar-hover-actions-row";
 /** When bb shows a row's hover actions (theme.css, .bb-sidebar-hover-actions). */
 const ACTIONS_SHOWN = `:hover, :has(:focus-visible), :has([data-sidebar-hover-actions-open="true"])`;
+const SLIDE_MS = 150;
 /** bb hides a row's right end while the row is renamed or customized. */
 const AT_REST = ":has(~ [data-sidebar-thread-trailing]:not(.hidden))";
 
 const STATIC_RULES = [
   // The home page draws a section's heading even when the section is empty.
   `section:has([data-link-empty-section]) { display: none; }`,
-  `[data-promptbox-shell]:has([data-link-host-offline]) [data-promptbox] { opacity: 0.5; }`,
-  `[data-promptbox-shell]:has([data-link-host-offline]) [data-promptbox-submit-group] { pointer-events: none; }`,
+  `[data-promptbox-shell]:has([data-link-read-only]) [data-promptbox] { opacity: 0.5; }`,
+  `[data-promptbox-shell]:has([data-link-read-only]) [data-promptbox-submit-group] { pointer-events: none; }`,
 ];
 
 const stackStyle = (...args: Parameters<typeof avatarStack>) => {
@@ -103,8 +104,14 @@ export function buildRowStyles(
   rows: readonly RowDecoration[],
   images: ReadonlyMap<string, string>,
   showAvatars: boolean,
+  sections: readonly string[] = [],
 ): string {
   const rules = [...STATIC_RULES];
+  // New threads there would sit among someone else's; bb has no way to say so.
+  for (const id of sections)
+    rules.push(
+      `[data-sidebar-section-id=${cssString(id)}] button[aria-label^="New thread in "] { display: none; }`,
+    );
   for (const row of rows) {
     if (showAvatars && row.people.length > 0) {
       const label = `Shared with ${row.people.map(displayName).join(", ")}`;
@@ -112,10 +119,10 @@ export function buildRowStyles(
       const avatars = `${main(row.threadId)}${AT_REST} > ${link(row.threadId)} + span::after`;
       rules.push(
         `${avatars} { content: ""; content: "" / ${cssString(label)}; pointer-events: none; flex: none; margin-left: auto; height: ${SIZE}px; background: center / contain no-repeat; ${stackStyle(row.people, images)}${row.offline ? " filter: grayscale(1);" : ""} }`,
-        // Keep the room bb gives its hover actions on hover, so the avatars
-        // stay put, and stay reachable, when the actions appear. A very narrow
-        // row keeps room for one action only, so its title does not vanish.
-        `@media (hover: hover) { ${ROW}:not(${ACTIONS_SHOWN}) .bb-sidebar-hover-actions-inset:has(> ${link(row.threadId)}) { padding-right: min(var(--bb-sidebar-hover-actions-inset, 0px), max(1.875rem, 100% - 150px)); } }`,
+        // Hard against the right end at rest. bb makes room for its own
+        // buttons on hover, and the avatars slide along with that padding.
+        `@media (hover: hover) { ${ROW}:not(${ACTIONS_SHOWN}) ${main(row.threadId)} { padding-right: 0; } }`,
+        `@media (prefers-reduced-motion: no-preference) { ${main(row.threadId)} { transition: padding-right ${SLIDE_MS}ms ease-out; } }`,
         `${main(row.threadId)} { container: link-row / inline-size; }`,
         `@container link-row (max-width: 56px) { ${avatars} { display: none; } }`,
       );

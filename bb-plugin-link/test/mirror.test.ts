@@ -20,7 +20,7 @@ function setup(options: { store?: ThreadStore; local?: ReturnType<typeof fakeLoc
   }
   link.setOnline("A", true);
   const mirror = createMirror(
-    { bb: local.bb, store, transport: link.transport, bridgeHost: () => local.host, onAuthorsChanged() {}, onHostOnlineChanged() {} },
+    { bb: local.bb, store, transport: link.transport, bridgeHost: () => local.host, onAuthorsChanged() {}, onStateChanged() {} },
     store.mirror("m")!,
   );
   local.onRequest((input, requestId) => {

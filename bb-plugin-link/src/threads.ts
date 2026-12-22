@@ -40,7 +40,7 @@ export function createThreadLinks(args: {
     transport,
     onAuthorsChanged,
     onMirrorDeleted: args.onMirrorDeleted,
-    onHostOnlineChanged: (threadId) => publish({ scope: "threads", threadId }),
+    onStateChanged: (threadId) => publish({ scope: "threads", threadId }),
   });
   return {
     host,

@@ -9,12 +9,12 @@ import type {
   experimental_PluginServerBridge,
   experimental_PluginServerBridgeHost,
 } from "@get-bb/plugin-sdk";
-import type { Person } from "../protocol/channel.ts";
+import { MAX_FILES_BYTES, type Person } from "../protocol/channel.ts";
 import { errorText } from "../serial.ts";
 import type { ThreadStore } from "../state/thread-store.ts";
 import type { LinkTransport } from "../transport.ts";
 import { INIT_MARKER, readMarker } from "./marker.ts";
-import { createMirror, type Mirror, type MirrorDeps } from "./mirror.ts";
+import { createMirror, type Mirror, type MirrorDeps, type TypedFile } from "./mirror.ts";
 
 export const LINK_PROVIDER_ID = "link";
 const PERSONAL_PROJECT_ID = "proj_personal";
@@ -24,7 +24,8 @@ export interface GuestDeps {
   store: ThreadStore;
   transport: LinkTransport;
   onAuthorsChanged(threadId: string): void;
-  onHostOnlineChanged(threadId: string): void;
+  /** The host went on- or offline, or the earlier messages were copied. */
+  onStateChanged(threadId: string): void;
   /** The local person deleted a mirror that was still being shared with them. */
   onMirrorDeleted(channelId: string): void;
 }
@@ -48,7 +49,7 @@ export interface GuestSide {
   endMirror(threadId: string): void;
   /** Forgets the mirror. The local thread stays, readable, unless `deleteThread`. */
   removeMirror(threadId: string, options?: { deleteThread?: boolean }): Promise<void>;
-  mirrors(): { threadId: string; channelId: string; hostUser: Person; title: string; projectName: string; hostOnline: boolean; ended: boolean }[];
+  mirrors(): { threadId: string; channelId: string; hostUser: Person; title: string; projectName: string; hostOnline: boolean; ended: boolean; copying: boolean }[];
   isHostOnline(threadId: string): boolean;
   /** Authors of the messages in a mirror that the local person did not write, by local message sequence. */
   authors(threadId: string): Record<string, Person>;
@@ -104,9 +105,8 @@ export function createGuest(deps: GuestDeps): GuestSide {
     bb.experimental_hooks.on("message.dispatch", (context) => {
       const mirror = mirrors.get(context.thread.id);
       if (mirror === undefined || readMarker(context.input.blocks) !== null) return { action: "proceed" };
-      if (context.input.blocks.some((block) => block.type !== "text")) {
-        return { action: "reject", message: "Files cannot be sent to a thread that runs on another computer yet." };
-      }
+      const files = fileRefusal(context.input.blocks);
+      if (files !== null) return { action: "reject", message: files };
       const refusal = mirror.refusal();
       return refusal === null ? { action: "proceed" } : { action: "reject", message: refusal };
     }),
@@ -144,8 +144,9 @@ export function createGuest(deps: GuestDeps): GuestSide {
       }
       if (marker !== null) return mirror.received(marker.rowId, clientRequestId);
       const text = input.map((part) => (part.type === "text" && part.visibility !== "agent-only" ? part.text : "")).join("");
-      if (text.trim() === "") throw new Error("Only text can be sent to a shared thread.");
-      await mirror.sendTyped(text, clientRequestId);
+      const files = await readFiles(host, threadId, input);
+      if (text.trim() === "" && files.length === 0) throw new Error("The message is empty.");
+      await mirror.sendTyped(text, clientRequestId, files);
     };
     return {
       threadStart: () => Promise.resolve({ providerThreadId: `link-${randomUUID()}` }),
@@ -229,6 +230,7 @@ export function createGuest(deps: GuestDeps): GuestSide {
         projectName,
         ended,
         hostOnline: mirrors.get(threadId)?.isHostOnline() ?? false,
+        copying: mirrors.get(threadId)?.isCopying() ?? false,
       })),
     isHostOnline: (threadId) => mirrors.get(threadId)?.isHostOnline() ?? false,
     authors: (threadId) =>
@@ -244,6 +246,43 @@ export function createGuest(deps: GuestDeps): GuestSide {
   };
 }
 
+interface InputBlock {
+  type: string;
+  hostId?: string | undefined;
+  sizeBytes?: number | undefined;
+}
+
+const TOO_LARGE = `Files sent to a shared thread can be ${MAX_FILES_BYTES / 1024 / 1024} MB together.`;
+
+/** Why a message's files cannot go to the thread's owner. */
+export function fileRefusal(blocks: readonly InputBlock[]): string | null {
+  const files = blocks.filter((block) => block.type !== "text");
+  if (files.some((file) => file.type !== "localImage" && file.type !== "localFile")) {
+    return "Images by link cannot be sent to a shared thread. Attach the image as a file.";
+  }
+  if (files.some((file) => file.hostId !== undefined)) {
+    return "This file is on one of your machines, where a shared thread cannot read it. Attach it from your computer.";
+  }
+  return files.reduce((sum, file) => sum + (file.sizeBytes ?? 0), 0) > MAX_FILES_BYTES ? TOO_LARGE : null;
+}
+
+async function readFiles(
+  host: experimental_PluginServerBridgeHost,
+  threadId: string,
+  input: Parameters<experimental_PluginServerBridge["turnStart"]>[0]["input"],
+): Promise<TypedFile[]> {
+  const files: TypedFile[] = [];
+  let size = 0;
+  for (const part of input) {
+    if (part.type !== "localImage" && part.type !== "localFile") continue;
+    const { name, mimeType, bytes } = await host.readAttachment({ threadId, path: part.path });
+    size += bytes.length;
+    if (size > MAX_FILES_BYTES) throw new Error(TOO_LARGE);
+    files.push({ name, mimeType, bytes });
+  }
+  return files;
+}
+
 function registerProvider(
   bb: BbPluginApi,
   createBridge: (host: experimental_PluginServerBridgeHost) => experimental_PluginServerBridge,
@@ -251,13 +290,16 @@ function registerProvider(
   bb.providers.register({
     id: LINK_PROVIDER_ID,
     displayName: "Shared thread",
+    // bb lists an "installed" provider only where its host bridge says it is there. This one has no
+    // host bridge, so it is never offered for a new thread; threads that have it still work.
+    experimental_visibility: "installed",
     icon: "Users",
     strings: {
       signInHint: "Shared threads run in the other person's bb.",
       expiredHint: "Shared threads run in the other person's bb.",
       installUrl: "https://github.com/get-bb/bb",
     },
-    maintenance: { health: false, usage: false, installation: false },
+    maintenance: { health: true, usage: false, installation: false },
     capabilities: {
       supportsServiceTier: false,
       supportsNativeUserQuestion: true,

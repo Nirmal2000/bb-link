@@ -55,7 +55,3 @@ export function firstName(person: LinkPerson): string {
 export function displayName(person: LinkPerson): string {
   return person.name.trim() || person.login;
 }
-
-export function isHostOffline(state: ThreadLinkState | undefined): boolean {
-  return state?.role === "mirror" && !state.hostOnline;
-}

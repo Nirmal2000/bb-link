@@ -21,6 +21,8 @@ export interface LinkAccountStatus {
   pendingSignIn: { userCode: string; verificationUri: string } | null;
   /** Whether the relay accepts the name-only developer sign-in. */
   devSignInAvailable: boolean;
+  /** Whether the relay offers GitHub sign-in. Both are false while the relay has not answered. */
+  githubSignInAvailable: boolean;
   /** Why the last GitHub sign-in ended without signing in, e.g. the code expired. */
   signInError?: string | null;
 }
@@ -44,6 +46,10 @@ export interface ThreadLinkState {
   hostOnline: boolean;
   /** Whether the local person may add or remove people. */
   canManage: boolean;
+  /** A mirror whose owner no longer shares it: a copy that can only be read. */
+  ended?: boolean;
+  /** The first copy of a mirror's earlier messages is still under way. */
+  copying?: boolean;
 }
 
 export interface LinkInvite {
@@ -69,6 +75,8 @@ export interface ProjectLinkState {
 
 export interface LinkRpc {
   "account.status": { input: Record<string, never>; output: LinkAccountStatus };
+  /** Checks that a relay answers at the address, remembers it, and says how one signs in there. */
+  "account.setRelay": { input: { relayUrl: string }; output: LinkAccountStatus };
   "account.signInDev": { input: { relayUrl: string; login: string; name?: string }; output: LinkAccountStatus };
   "account.signInStart": { input: { relayUrl: string }; output: LinkAccountStatus };
   "account.signOut": { input: Record<string, never>; output: LinkAccountStatus };
@@ -77,7 +85,7 @@ export interface LinkRpc {
   "contacts.list": { input: Record<string, never>; output: { people: LinkPerson[] } };
 
   /** Every shared thread in this bb (hosted and mirrored). Drives sidebar styling. */
-  "threads.linked": { input: Record<string, never>; output: { threads: ThreadLinkState[] } };
+  "threads.linked": { input: Record<string, never>; output: { threads: ThreadLinkState[]; /** Sidebar sections made for other people's threads. */ sections?: string[] } };
   "threads.state": { input: { threadId: string }; output: { state: ThreadLinkState | null; canShare: boolean; cannotShareReason: string | null } };
   /** Share an existing local thread with a person (by login). Creates the share on first use. */
   "threads.share": { input: { threadId: string; login: string }; output: { state: ThreadLinkState } };
