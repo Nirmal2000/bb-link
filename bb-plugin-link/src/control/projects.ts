@@ -45,6 +45,8 @@ const PLUGIN_GRACE_MS = 30_000;
 /** How long to wait for the secret files before asking for them. */
 const ASK_BUNDLE_MS = 15_000;
 const ASK_AGAIN_MS = 2 * 60_000;
+/** A setup that failed this shortly before a start was cut off by the shutdown. */
+const CUT_OFF_MS = 60_000;
 /** How long a bundle that could not be written is left alone. */
 const REFUSED_MS = 60_000;
 
@@ -60,6 +62,9 @@ export interface Link {
   /** Why the owner sent no secret files. */
   noSecrets: string | null;
   setupStarted: boolean;
+  /** The run of this plugin that started or resumed setup, and when setup was seen to fail. */
+  setupRun: string | null;
+  setupFailedAt: number;
   /** The state of the secret files this bb has. Null: none yet, or the owner has none to share. */
   version: Version | null;
   /** The setup plugin's hash of the files at that version; another hash means an edit made here. */
@@ -120,6 +125,7 @@ export function createProjects(deps: ProjectsDeps) {
   const links = new Map<string, Link>();
   const workers = new Map<string, Worker>();
   const bornAt = Date.now();
+  const run = randomUUID();
   let disposed = false;
   let published = "[]";
   for (const link of store.projectLinks() as Link[]) links.set(link.shareId, link);
@@ -303,15 +309,24 @@ export function createProjects(deps: ProjectsDeps) {
 
   async function followSetup(link: Link, target: SetupTarget): Promise<void> {
     const now = await setup.status(target);
+    // A restart of bb takes the setup agent down with it. That is not setup's failure, so it starts over, once per restart.
+    const cutOff = link.setupStarted && link.setupRun !== run && (link.error === null || bornAt - link.setupFailedAt < CUT_OFF_MS);
+    if (now.status === "failed" && cutOff) {
+      await setup.setUp(target);
+      return save(link, { setupRun: run, error: null });
+    }
     if (now.status === "ready" || (link.setupStarted && now.status === "setup changed")) {
       return save(link, { stage: "ready", error: null, note: null, request: null });
     }
     const running = now.status === "setting up" || now.status === "needs you";
     if (!link.setupStarted && !running) {
       await setup.setUp(target);
-      return save(link, { setupStarted: true, error: null });
+      return save(link, { setupStarted: true, setupRun: run, error: null });
     }
-    if (now.status === "failed") return save(link, { setupStarted: true, error: `Setup failed: ${now.failure ?? "see Project Setup"}` });
+    if (now.status === "failed") {
+      const error = `Setup failed: ${now.failure ?? "see Project Setup"}`;
+      return save(link, { setupStarted: true, error, setupFailedAt: link.error === error ? link.setupFailedAt : Date.now() });
+    }
     if (now.status === "not set up") return save(link, { setupStarted: false });
     const open = now.steps.filter((step) => step.state === "open");
     const mine = open.filter((step) => step.kind === "person");
@@ -725,6 +740,6 @@ export function createProjects(deps: ProjectsDeps) {
 function fresh(shareId: string, projectId: string, remote: string, role: Link["role"]): Link {
   return {
     ...{ shareId, projectId, remote, role, stage: role === "owner" ? "none" : "cloning" },
-    ...{ error: null, note: null, noSecrets: null, setupStarted: false, version: null, localHash: null, sent: {}, request: null, answered: {}, ended: false },
+    ...{ error: null, note: null, noSecrets: null, setupStarted: false, setupRun: null, setupFailedAt: 0, version: null, localHash: null, sent: {}, request: null, answered: {}, ended: false },
   };
 }

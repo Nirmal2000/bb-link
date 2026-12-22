@@ -436,15 +436,27 @@ test("a restart at any step goes on from there", async (t) => {
   ben = await start(t, relay, "ben", on);
   await until(() => on.setup.status === "setting up", "setup runs");
   await ben.stop();
+  // The agent died with bb.
+  on.setup.status = "failed";
+  ben = await start(t, relay, "ben", on);
+  await until(() => on.setup.started === 2 && ben.state()?.join === "setup", "setup starts over");
+  on.setup.status = "failed";
+  await until(() => ben.state()?.join === "failed", "a failure of its own stays");
+  assert.match(ben.state()?.joinError ?? "", /^Setup failed: verify.sh exited with 1/);
+  await quiet();
+  assert.equal(on.setup.started, 2);
+  on.setup.status = "setting up";
+  await until(() => ben.state()?.join === "setup", "repaired in the setup plugin");
+  await ben.stop();
   on.setup.status = "ready";
   ben = await start(t, relay, "ben", on);
   await until(() => ben.state()?.join === "ready", "ready");
-  assert.deepEqual([on.projects.size, on.setup.started, on.unpacks, ben.mirrors().length], [1, 1, 1, 2]);
+  assert.deepEqual([on.projects.size, on.setup.started, on.unpacks, ben.mirrors().length], [1, 2, 1, 2]);
   ana.puts.length = 0;
   await relay.restart();
   await until(() => ana.shares.online() !== null && ben.shares.online() !== null, "both are back");
   await quiet();
-  assert.deepEqual([ana.puts.length, on.unpacks, on.setup.started, ben.state()?.join], [0, 1, 1, "ready"]);
+  assert.deepEqual([ana.puts.length, on.unpacks, on.setup.started, ben.state()?.join], [0, 1, 2, "ready"]);
 });
 
 test("removal ends the copies and channels, keeps the project and files; being added again uses them", async (t) => {
