@@ -113,7 +113,7 @@ function plugins(on: Disk): { host: ProjectHost; setup: SetupPlugin } {
   };
 }
 
-async function start(t: TestContext, relay: TestRelay, login: string, on: Disk, nodeId = `node-${login}-1`) {
+async function start(t: TestContext, relay: TestRelay, login: string, on: Disk, nodeId = `node-${login}-1`, pace = 0.002) {
   // The relay ties a key to a node; a restarted bb says hello with the same one.
   const { token, user } = await relay.signIn(login);
   const { RelayClient } = await import("../relay-client.ts");
@@ -142,7 +142,7 @@ async function start(t: TestContext, relay: TestRelay, login: string, on: Disk, 
     },
     info() {},
     warn: (message) => void warnings.push(message),
-    pace: 0.002,
+    pace,
   });
   const shares: Shares = createShares({
     links: on.plane.links,
@@ -321,7 +321,7 @@ test("the relay's database holds no plaintext, and a large bundle travels in par
   on.files[".env"] = secret;
   const relay = await startTestRelay(t);
   const ana = await start(t, relay, "ana", on);
-  const ben = await start(t, relay, "ben", disk());
+  const ben = await start(t, relay, "ben", disk(), "node-ben-1", 0.05);
   await ana.projects.share("p1", "ben");
   await until(() => ben.shares.invites().length === 1, "the invite");
   await ben.shares.accept(ben.shares.invites()[0]!.shareId);

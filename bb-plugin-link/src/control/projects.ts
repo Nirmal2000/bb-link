@@ -100,6 +100,8 @@ interface Worker {
   timer: ReturnType<typeof setTimeout> | null;
   /** Null: ask the relay again. */
   nodes: RelayNode[] | null;
+  /** Counts the pushes that made `nodes` stale, so that an answer already under way is not kept. */
+  nodesChanged: number;
   /** Blobs may have arrived. */
   inbox: boolean;
   manifests: Map<string, Manifest>;
@@ -181,7 +183,7 @@ export function createProjects(deps: ProjectsDeps) {
       made.timer.unref();
     };
     const made: Worker = {
-      ...{ poke: poked.poke, stop: poked.stop, timer: null, nodes: null, inbox: true, manifests: new Map() },
+      ...{ poke: poked.poke, stop: poked.stop, timer: null, nodes: null, nodesChanged: 0, inbox: true, manifests: new Map() },
       ...{ cloneTried: false, secretsSince: null, packFailedSince: null, refused: null, lastWarning: "" },
     };
     workers.set(shareId, made);
@@ -230,8 +232,7 @@ export function createProjects(deps: ProjectsDeps) {
     try {
       await noticeEdit(link, target, me);
       if (online !== null) {
-        const peer = { link, share, state, target, relay: online.client, nodeId: online.nodeId };
-        state.nodes ??= (await online.client.request("share.nodes", { shareId })).nodes;
+        const peer = { link, share, state, target, relay: online.client, nodeId: online.nodeId, nodes: await nodesOf(state, online.client, shareId) };
         if (state.inbox) {
           state.inbox = false;
           try {
@@ -251,7 +252,7 @@ export function createProjects(deps: ProjectsDeps) {
       if (!(error instanceof SetupMissing)) throw error;
       if (Date.now() - bornAt < PLUGIN_GRACE_MS * pace) return RETRY_MS;
       if (link.role === "owner") {
-        if (online !== null) await sendNothing({ link, share, state, relay: online.client, nodeId: online.nodeId }, `${nameOf(me)}'s bb needs the Project Setup plugin to send the secret files.`);
+        if (online !== null) await sendNothing({ link, share, state, relay: online.client, nodeId: online.nodeId, nodes: await nodesOf(state, online.client, shareId) }, `${nameOf(me)}'s bb needs the Project Setup plugin to send the secret files.`);
       } else if (link.stage !== "ready") save(link, { error: error.message, note: null });
       return WATCH_MS;
     }
@@ -352,10 +353,25 @@ export function createProjects(deps: ProjectsDeps) {
     state: Worker;
     relay: RelayConnection;
     nodeId: string;
+    /** The nodes as they were when the turn began: `state.nodes` is dropped by a push at any time. */
+    nodes: RelayNode[];
   }
   type Placed = Peer & { target: SetupTarget };
 
-  const others = ({ state, nodeId }: Peer) => (state.nodes ?? []).filter((node) => node.id !== nodeId);
+  function forgetNodes(state: Worker): void {
+    state.nodes = null;
+    state.nodesChanged += 1;
+  }
+
+  async function nodesOf(state: Worker, relay: RelayConnection, shareId: string): Promise<RelayNode[]> {
+    if (state.nodes !== null) return state.nodes;
+    const asked = state.nodesChanged;
+    const { nodes } = await relay.request("share.nodes", { shareId });
+    if (state.nodesChanged === asked) state.nodes = nodes;
+    return nodes;
+  }
+
+  const others = ({ nodes, nodeId }: Peer) => nodes.filter((node) => node.id !== nodeId);
   const tag = (node: RelayNode, what: string) => `${node.publicKey} ${what}`;
 
   async function noticeEdit(link: Link, target: SetupTarget, me: LinkPerson): Promise<void> {
@@ -562,7 +578,8 @@ export function createProjects(deps: ProjectsDeps) {
       // They may be among the listed files; that does not make them an edit.
       if (link.version !== null) link.localHash = await setup.hash(target);
     }
-    if (link.request !== null) save(link, { request: { ...link.request, done: true }, note: refused });
+    if (link.request === null) return;
+    save(link, { request: { ...link.request, done: true }, note: refused, noSecrets: manifest.files > 0 ? null : link.noSecrets });
   }
 
   /* ── endings ── */
@@ -629,7 +646,7 @@ export function createProjects(deps: ProjectsDeps) {
     },
     relayChanged(resynced) {
       for (const state of workers.values()) {
-        state.nodes = null;
+        forgetNodes(state);
         if (!resynced) continue;
         state.inbox = true;
         state.cloneTried = false;
@@ -650,16 +667,18 @@ export function createProjects(deps: ProjectsDeps) {
       offs = [];
       if (client === null) return;
       offs = [
-        client.on("blob.available", ({ shareId }) => {
+        client.on("blob.available", ({ shareId, name }) => {
           const state = worker(shareId);
           state.inbox = true;
+          // Parts of a large bundle are arriving: no reason to ask for it.
+          if (name.startsWith("secrets/")) state.secretsSince = Date.now();
           state.poke();
         }),
         // A node that was not known, or that came back with another key.
         client.on("presence", ({ online }) => {
           if (!online) return;
           for (const state of workers.values()) {
-            state.nodes = null;
+            forgetNodes(state);
             state.poke();
           }
         }),
