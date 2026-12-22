@@ -1,6 +1,6 @@
 /**
  * The one thing the mirroring data plane needs from the relay connection.
- * `relay-client.ts` provides it in production, `dev/hub-transport.ts` in tests.
+ * `control/relay-transport.ts` provides it on top of `relay-client.ts`.
  *
  * Delivery: a frame from a channel's host node goes to every other node on the
  * channel, or only to `toNodeId`; a frame from any other node goes to the host

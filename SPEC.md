@@ -137,8 +137,8 @@ Never touch the user's daily bb (port 38886, `~/.bb`). Use the throwaway
 copies only:
 
 ```
-tools/test-instance start|stop|status <a|b|c|d>     # ports 48801..48804
-tools/bbt <a|b|c|d> <bb args…>                       # bb CLI against a copy
+tools/test-instance start|stop|status <a|b|c|d|e>     # ports 48801..48805
+tools/bbt <a|b|c|d|e> <bb args…>                       # bb CLI against a copy
 ```
 
 `bbt` strips every `BB_*` variable from the environment first. Never call the

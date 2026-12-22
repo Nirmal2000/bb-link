@@ -95,7 +95,10 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   let title = record.title;
   let turnOpen = record.turnOpen;
   let hostTurnId = record.hostTurnId;
+  /** The host said it does not share this; a later word from it takes that back. */
   let closed = false;
+  /** This bb has no access any more, until `setEnded(false)`. */
+  let ended = record.ended;
   let disposed = false;
   let online = false;
   let offlineTimer: ReturnType<typeof setTimeout> | null = null;
@@ -105,8 +108,11 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
 
   const ask = (message: MirrorMessage) => transport.sendFrame(channelId, message);
   const hostName = () => hostUser.name || hostUser.login;
-  const offlineText = () =>
-    closed ? `${hostName()} is not sharing this thread any more.` : `${hostName()}'s bb is offline. Your message was not sent.`;
+  function offlineText(): string {
+    if (closed || ended) return `${hostName()} is not sharing this thread with you any more. You can still read this copy.`;
+    if (!transport.connected()) return "This bb is not connected to the relay. Your message was not sent.";
+    return `${hostName()}'s bb is offline. Your message was not sent.`;
+  }
 
   const work = createPoked({
     gapMs: 0,
@@ -124,7 +130,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   /* ── presence ── */
 
   function isHostOnline(): boolean {
-    return !closed && transport.connected() && transport.isNodeOnline(hostNodeId);
+    return !closed && !ended && transport.connected() && transport.isNodeOnline(hostNodeId);
   }
 
   function presenceChanged(): void {
@@ -144,7 +150,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
 
   function hostMissing(): void {
     offlineTimer = setTimeout(() => {
-      endForced = closed ? `${hostName()} stopped sharing this thread.` : `${hostName()}'s bb went offline.`;
+      endForced = closed || ended ? `${hostName()} stopped sharing this thread.` : `${hostName()}'s bb went offline.`;
       work.poke();
     }, OFFLINE_GRACE_MS);
     offlineTimer.unref();
@@ -464,6 +470,7 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
   }
 
   function receive(payload: unknown): void {
+    if (ended) return;
     const parsed = hostMessageSchema.safeParse(payload);
     if (!parsed.success) return bb.log.warn(`mirror ${threadId}: ignored a malformed message from the host`);
     const message: HostMessage = parsed.data;
@@ -543,6 +550,12 @@ export function createMirror(deps: MirrorDeps, record: MirrorRecord) {
         setTurn(false, null);
       }
       for (const message of store.waitingLocalMessages(threadId)) store.setLocalMessage(message.messageId, "shown");
+    },
+    setEnded(next: boolean): void {
+      if (next === ended) return;
+      ended = next;
+      if (!next) closed = false;
+      presenceChanged();
     },
     refusal: () => (isHostOnline() ? null : offlineText()),
 

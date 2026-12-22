@@ -1,69 +1,9 @@
 /**
  * What the mirroring data plane remembers across restarts, in the plugin's own
- * SQLite database. Account, contacts and shares are kept elsewhere.
+ * SQLite database (`migrations.ts`). Shares are kept by `control/share-store.ts`.
  */
 import type BetterSqlite3 from "better-sqlite3";
 import type { Person } from "../protocol/channel.ts";
-
-/** Append-only: a released statement is never edited. */
-export const THREAD_MIGRATIONS: string[] = [
-  `CREATE TABLE hosted_threads (
-     thread_id TEXT PRIMARY KEY,
-     channel_id TEXT NOT NULL UNIQUE,
-     intro_sent INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE TABLE host_messages (
-     message_id TEXT PRIMARY KEY,
-     thread_id TEXT NOT NULL,
-     person TEXT NOT NULL,
-     node_id TEXT NOT NULL,
-     label TEXT NOT NULL,
-     text TEXT NOT NULL,
-     state TEXT NOT NULL,
-     queued_id TEXT,
-     seq INTEGER,
-     row_id TEXT,
-     error TEXT,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX host_messages_thread ON host_messages (thread_id, row_id)`,
-  `CREATE TABLE mirrors (
-     thread_id TEXT PRIMARY KEY,
-     channel_id TEXT NOT NULL UNIQUE,
-     host_user TEXT NOT NULL,
-     title TEXT NOT NULL,
-     project_name TEXT NOT NULL,
-     turn_open INTEGER NOT NULL DEFAULT 0,
-     host_turn_id TEXT
-   )`,
-  `CREATE TABLE mirror_rows (
-     thread_id TEXT NOT NULL,
-     row_id TEXT NOT NULL,
-     phase TEXT NOT NULL,
-     generation INTEGER NOT NULL DEFAULT 0,
-     base INTEGER NOT NULL DEFAULT 0,
-     PRIMARY KEY (thread_id, row_id)
-   ) WITHOUT ROWID`,
-  `CREATE TABLE local_messages (
-     message_id TEXT PRIMARY KEY,
-     thread_id TEXT NOT NULL,
-     request_id TEXT NOT NULL,
-     state TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE mirror_authors (
-     thread_id TEXT NOT NULL,
-     seq INTEGER NOT NULL,
-     person TEXT NOT NULL,
-     PRIMARY KEY (thread_id, seq)
-   ) WITHOUT ROWID`,
-  `CREATE TABLE mirror_requests (
-     thread_id TEXT NOT NULL,
-     interaction_id TEXT NOT NULL,
-     local_id TEXT NOT NULL,
-     PRIMARY KEY (thread_id, interaction_id)
-   ) WITHOUT ROWID`,
-];
 
 export interface HostedThread {
   threadId: string;
@@ -97,6 +37,8 @@ export interface MirrorRecord {
   /** Whether the mirror's own thread has a turn open, and for which host turn. */
   turnOpen: boolean;
   hostTurnId: string | null;
+  /** Not shared with this bb any more; the thread stays as a readable copy. */
+  ended: boolean;
 }
 
 /**
@@ -148,6 +90,7 @@ function mirror(row: Row): MirrorRecord {
     projectName: String(row.project_name),
     turnOpen: row.turn_open === 1,
     hostTurnId: row.host_turn_id as string | null,
+    ended: row.ended === 1,
   };
 }
 
@@ -277,6 +220,9 @@ export function createThreadStore(db: BetterSqlite3.Database) {
     },
     setMirrorTitle(threadId: string, title: string): void {
       run("UPDATE mirrors SET title = ? WHERE thread_id = ?", title, threadId);
+    },
+    setMirrorEnded(threadId: string, ended: boolean): void {
+      run("UPDATE mirrors SET ended = ? WHERE thread_id = ?", ended ? 1 : 0, threadId);
     },
     mirrorRows(threadId: string): Map<string, MirrorRowRecord> {
       return new Map(

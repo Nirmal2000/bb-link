@@ -5,7 +5,8 @@ import { experimental_createDeltaAssembler as createDeltaAssembler } from "@get-
 import type { BbPluginApi, experimental_PluginServerBridgeHost } from "@get-bb/plugin-sdk";
 import type { ThreadDelta } from "../src/bb-types.ts";
 import type { ChannelState, Person, WireRow } from "../src/protocol/channel.ts";
-import { THREAD_MIGRATIONS, createThreadStore, type ThreadStore } from "../src/state/thread-store.ts";
+import { MIGRATIONS } from "../src/state/migrations.ts";
+import { createThreadStore, type ThreadStore } from "../src/state/thread-store.ts";
 import type { IncomingFrame, LinkTransport, PresenceEvent } from "../src/transport.ts";
 
 export const ana: Person = { id: "u-ana", login: "ana", name: "Ana", avatarUrl: null };
@@ -14,7 +15,7 @@ export const cat: Person = { id: "u-cat", login: "cat", name: "Cat", avatarUrl: 
 
 export function memoryStore(): ThreadStore {
   const db = new Database(":memory:");
-  for (const statement of THREAD_MIGRATIONS) db.exec(statement);
+  for (const statement of MIGRATIONS) db.exec(statement);
   return createThreadStore(db as never);
 }
 

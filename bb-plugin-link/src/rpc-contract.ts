@@ -21,6 +21,8 @@ export interface LinkAccountStatus {
   pendingSignIn: { userCode: string; verificationUri: string } | null;
   /** Whether the relay accepts the name-only developer sign-in. */
   devSignInAvailable: boolean;
+  /** Why the last GitHub sign-in ended without signing in, e.g. the code expired. */
+  signInError?: string | null;
 }
 
 export type ThreadLinkRole = "host" | "mirror";

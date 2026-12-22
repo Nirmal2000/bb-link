@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# bbt <a|b|c|d> <bb args...>
+# bbt <a|b|c|d|e> <bb args...>
 # Runs the bb CLI against a THROWAWAY test instance, never the user's daily bb.
-# Instances: a=48801 b=48802 c=48803 d=48804 (daemon port = server port + 10).
+# Instances: a=48801 b=48802 c=48803 d=48804 e=48805 (daemon port = server port + 10).
 set -euo pipefail
-inst="${1:?usage: bbt <a|b|c|d> <bb args...>}"; shift
+inst="${1:?usage: bbt <a|b|c|d|e> <bb args...>}"; shift
 case "$inst" in
-  a) port=48801 ;; b) port=48802 ;; c) port=48803 ;; d) port=48804 ;;
-  *) echo "unknown instance '$inst' (use a, b, c or d)" >&2; exit 2 ;;
+  a) port=48801 ;; b) port=48802 ;; c) port=48803 ;; d) port=48804 ;; e) port=48805 ;;
+  *) echo "unknown instance '$inst' (use a to e)" >&2; exit 2 ;;
 esac
 # Drop the calling thread's context so the CLI cannot act on the daily bb.
 for v in $(env | grep -o '^BB_[A-Z0-9_]*' || true); do unset "$v"; done
